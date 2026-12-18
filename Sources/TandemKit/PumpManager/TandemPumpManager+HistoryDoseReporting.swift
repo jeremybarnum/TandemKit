@@ -15,6 +15,8 @@ extension TandemPumpManager {
             if let error {
                 self.logger.warning("Deferring history dose reporting to the next tick: \(error.localizedDescription)")
                 self.reconciliationLog.recordSkippedPass(startedAt: outcome.startedAt, reason: error.localizedDescription, at: self.now)
+                // The connect this pass's own stop refuses, when it found another controller's use
+                self.reportTotal(datedBy: outcome)
                 return
             }
             if let reason = self.confirmPumpClockAnchor(of: outcome, pumpSerial: serial) {
@@ -35,11 +37,16 @@ extension TandemPumpManager {
             self.reconcileHeldHistoryAlert()
             guard !self.isAwaitingHistory else { return }
             guard self.awaitsHistoryTotal else { return self.releaseHistoryWaiters() }
-            if self.state.handoff.countedAt == outcome.startedAt {
-                self.reportReconciliationBoundary()
-            }
+            self.reportTotal(datedBy: outcome)
             self.notifyHost { [weak self] _ in self?.releaseHistoryWaiters() }
         }
+    }
+
+    /// A batch for the host to check the total this pass dated. It carries the boundary already given, so it needs
+    /// nothing from the pump.
+    private func reportTotal(datedBy outcome: HistoryBackfillCoordinator.TickOutcome) {
+        guard awaitsHistoryTotal, state.handoff.countedAt == outcome.startedAt else { return }
+        reportReconciliationBoundary()
     }
 
     func reportHistoryBoluses(

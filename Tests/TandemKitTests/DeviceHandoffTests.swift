@@ -171,6 +171,24 @@ final class DeviceHandoffTests: XCTestCase {
         XCTAssertEqual(batchesWhenTheSyncCompletes(), 1)
     }
 
+    func testATotalDatedByAPassWhoseReportCannotConnectStillReachesTheHost() {
+        manager.state.handoff.controlTakenAt = Date()
+        manager.state.featureFlags[.historyBackfill] = true
+        let delegate = MockPumpManagerDelegate()
+        manager.pumpManagerDelegate = delegate
+        manager.waitForDelegateCalls()
+        let before = delegate.pumpEventBatches.count
+        manager.storeHistoryLogs([dailyBasal(1, 2.0)])
+        let outcome = passThrough(1, at: Date())
+        manager.noteHistoryPass(outcome)
+        bluetooth.connectError = PumpCommError.pumpNotConnected
+
+        manager.reportHistoryDoses(after: outcome, now: outcome.startedAt)
+        manager.waitForDelegateCalls()
+
+        XCTAssertEqual(delegate.pumpEventBatches.count, before + 1)
+    }
+
     func testAPumpNeverHandedOffSendsNoBatchForItsTotal() {
         XCTAssertEqual(batchesWhenTheSyncCompletes(), 0)
     }

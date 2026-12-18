@@ -41,6 +41,16 @@ final class DeviceHandoffTests: XCTestCase {
         SetTempRateResponseHistoryLog(pumpTimeSec: Self.day + 3600 + seq, sequenceNum: seq, status: 0, unknown11: 0, tempRateId: id)
     }
 
+    private func tempEnded(_ seq: UInt32, id: Int, minutesLeft: UInt32) -> HistoryLog {
+        TempRateCompletedHistoryLog(pumpTimeSec: Self.day + 3600 + seq, sequenceNum: seq, stopReason: minutesLeft > 0 ? 8 : 3,
+                                    tempRateId: id, timeLeft: minutesLeft * 60000)
+    }
+
+    private func suspended(_ seq: UInt32) -> HistoryLog {
+        PumpingSuspendedHistoryLog(pumpTimeSec: Self.day + 3600 + seq, sequenceNum: seq, preSuspendState: 106, insulinAmount: 100,
+                                   reasonId: 0, rpaTimeout: 15)
+    }
+
     func testHistoryStreamedNewestFirstIsCountedInFull() {
         manager.storeHistoryLogs([dailyBasal(3, 0.2)])
         manager.storeHistoryLogs([bolus(2, id: 7, 0.5)])
@@ -108,6 +118,20 @@ final class DeviceHandoffTests: XCTestCase {
 
         manager.storeHistoryLogs([appTemp(3, id: 7)])
         XCTAssertNotNil(manager.otherControllerDetectedAt)
+    }
+
+    func testATempStoppedEarlyByAnotherAppIsAnotherControllersUse() {
+        manager.storeHistoryLogs([tempEnded(1, id: 5, minutesLeft: 20)])
+
+        XCTAssertNotNil(manager.otherControllerDetectedAt)
+    }
+
+    func testItsOwnStopATempThatRanOutOrOneASuspendEndedIsNot() {
+        manager.noteOwnDelivery(StopTempRateResponse(status: 0, tempRateId: 5))
+        manager.storeHistoryLogs([tempEnded(1, id: 5, minutesLeft: 20), tempEnded(2, id: 6, minutesLeft: 0),
+                                  tempEnded(3, id: 7, minutesLeft: 20), suspended(4)])
+
+        XCTAssertNil(manager.otherControllerDetectedAt)
     }
 
     func testTheExportCarriesTheKeyButNotThisControllersRelationship() {

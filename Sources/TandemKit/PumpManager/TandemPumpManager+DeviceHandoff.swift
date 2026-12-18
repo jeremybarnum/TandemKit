@@ -39,7 +39,8 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
     /// This controller adopted the pump: it holds the pump's one link only while its own commands run, so the
     /// controller that lent the pump can reach it between them to take it back
     var linkPerCommand = false
-    /// The temp-rate and bolus ids the pump gave this controller or the one it shared with ("t12", "b7"), and when
+    /// The temp-rate and bolus ids the pump gave this controller or the one it shared with ("t12", "b7"), the temp
+    /// rates either stopped ("x12"), and when
     var ownDeliveryIds: [String: Date] = [:]
     /// The last history record counted, by sequence number
     var throughSequenceNum: UInt32?
@@ -104,6 +105,7 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
 
     static func tempRate(_ id: Int) -> String { "t\(id)" }
     static func bolus(_ id: Int) -> String { "b\(id)" }
+    static func stop(_ id: Int) -> String { "x\(id)" }
 }
 
 extension TandemPumpManagerState {
@@ -275,6 +277,8 @@ extension TandemPumpManager: ExclusiveDeviceControl {
             state.handoff.remember(TandemHandoffState.tempRate(temp.tempRateId), at: now)
         } else if let permission = response as? BolusPermissionResponse, permission.isPermissionGranted {
             state.handoff.remember(TandemHandoffState.bolus(permission.bolusId), at: now)
+        } else if let stop = response as? StopTempRateResponse, stop.status == 0, stop.tempRateId > 0 {
+            state.handoff.remember(TandemHandoffState.stop(stop.tempRateId), at: now)
         }
     }
 
@@ -307,6 +311,8 @@ extension TandemPumpManager: ExclusiveDeviceControl {
             guard handoff.controlTakenAt != nil else { return true }
             return handoff.takenThroughSequenceNum.map { sequenceNum > $0 } ?? false
         }
+        // A suspend ends the temp rate running, in the record just before its own
+        let suspensions = Set(fresh.compactMap { ($0 as? PumpingSuspendedHistoryLog)?.sequenceNum })
         var foreign: [String] = []
         for log in fresh {
             switch log {
@@ -322,11 +328,18 @@ extension TandemPumpManager: ExclusiveDeviceControl {
                 handoff.closedMilliunits += TandemPumpCapabilities.milliunits(Double(completed.insulinDelivered))
             case let temp as SetTempRateResponseHistoryLog where judges(temp.sequenceNum):
                 let id = TandemHandoffState.tempRate(temp.tempRateId)
-                if temp.status == 0, temp.tempRateId > 0, handoff.ownDeliveryIds[id] == nil { foreign.append(id) }
+                if temp.status == 0, temp.tempRateId > 0, handoff.ownDeliveryIds[id] == nil { foreign.append("temp \(temp.tempRateId)") }
+            case let completed as TempRateCompletedHistoryLog where judges(completed.sequenceNum):
+                let stopped = TandemHandoffState.stop(completed.tempRateId)
+                if completed.timeLeft > 0, completed.tempRateId > 0, handoff.ownDeliveryIds[stopped] == nil,
+                   !suspensions.contains(completed.sequenceNum + 1)
+                {
+                    foreign.append("stop of temp \(completed.tempRateId)")
+                }
             case let grant as BolusPermissionChangeHistoryLog where judges(grant.sequenceNum):
                 // The grant record names its source: 1 an app over Bluetooth, 2 Control-IQ, 3 the pump's screen
                 let id = TandemHandoffState.bolus(grant.bolusId)
-                if grant.unknownU8At12 == 1, grant.bolusId > 0, handoff.ownDeliveryIds[id] == nil { foreign.append(id) }
+                if grant.unknownU8At12 == 1, grant.bolusId > 0, handoff.ownDeliveryIds[id] == nil { foreign.append("bolus \(grant.bolusId)") }
             default:
                 break
             }
@@ -340,7 +353,7 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         state.handoff = handoff
         logger.info("[odometer] history through \(last.sequenceNum): \(Double(handoff.closedMilliunits + handoff.basalTodayMilliunits) / 1000) U\(handoff.basalDay == nil ? " (no daily basal record yet)" : "")")
         if detected {
-            logger.warning("[other controller] the pump's history has an app's \(foreign.joined(separator: ", ")) that this controller was not given; stopped until control is taken")
+            logger.warning("[other controller] the pump's history shows another app's \(foreign.joined(separator: ", ")); stopped until control is taken")
             notifyDelegateStateUpdated()
             bluetooth.disconnect()
         }

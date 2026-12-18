@@ -99,6 +99,17 @@ final class DeviceHandoffTests: XCTestCase {
         XCTAssertNil(manager.otherControllerDetectedAt)
     }
 
+    func testOnlyAnAppTempAfterTheTakeIsAnotherControllersUse() {
+        manager.takeControl()
+        manager.storeHistoryLogs([appTemp(1, id: 5)])
+        manager.noteHistoryStatus(newest: 2, readAt: Date())
+        manager.storeHistoryLogs([appTemp(2, id: 6)])
+        XCTAssertNil(manager.otherControllerDetectedAt)
+
+        manager.storeHistoryLogs([appTemp(3, id: 7)])
+        XCTAssertNotNil(manager.otherControllerDetectedAt)
+    }
+
     func testTheExportCarriesTheKeyButNotThisControllersRelationship() {
         manager.state.handoff.controlReleased = true
         manager.state.handoff.ownDeliveryIds[TandemHandoffState.bolus(7)] = Date()
@@ -132,6 +143,7 @@ final class DeviceHandoffTests: XCTestCase {
             bluetooth: StubPumpBluetooth()
         )
         borrower.state.pumpState.peripheralUuid = "22222222-2222-2222-2222-222222222222"
+        borrower.noteHistoryStatus(newest: 0, readAt: Date())
         borrower.storeHistoryLogs([appTemp(1, id: 9), dailyBasal(2, 0.3)])
         XCTAssertNotNil(borrower.otherControllerDetectedAt, "the borrower was not given temp 9 either")
         borrower.state.handoff.otherControllerDetectedAt = nil

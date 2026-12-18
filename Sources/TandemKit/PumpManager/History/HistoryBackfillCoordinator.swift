@@ -184,6 +184,8 @@ final class HistoryBackfillCoordinator {
                 return
             }
 
+            self.pumpManager?.noteHistoryStatus(newest: status.lastSequenceNum, readAt: now)
+
             // A pump holding less than has been read from it had its log erased and its counter
             // restarted; drop the stale read position and the session's view of the old
             // numbering.

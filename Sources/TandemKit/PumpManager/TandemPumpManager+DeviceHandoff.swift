@@ -31,6 +31,9 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
     var controlReleased = false
     /// When this controller last took control: ready once the pump has answered since
     var controlTakenAt: Date?
+    /// The pump's newest record at the first history read after that: up to it, the pump was the other controller's,
+    /// whose temps and boluses are counted but are not another controller's use
+    var takenThroughSequenceNum: UInt32?
     /// When this controller found that another had used the pump; it does not connect until it takes control
     var otherControllerDetectedAt: Date?
     /// This controller adopted the pump: it holds the pump's one link only while its own commands run, so the
@@ -50,13 +53,14 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
     var countedAt: Date?
 
     /// This controller's own relationship to the pump, which never travels
-    static let localKeys = ["controlReleased", "controlTakenAt", "otherControllerDetectedAt", "linkPerCommand"]
+    static let localKeys = ["controlReleased", "controlTakenAt", "takenThroughSequenceNum", "otherControllerDetectedAt", "linkPerCommand"]
 
     init() {}
 
     public init?(rawValue: RawValue) {
         controlReleased = rawValue["controlReleased"] as? Bool ?? false
         controlTakenAt = rawValue["controlTakenAt"] as? Date
+        takenThroughSequenceNum = (rawValue["takenThroughSequenceNum"] as? NSNumber)?.uint32Value
         otherControllerDetectedAt = rawValue["otherControllerDetectedAt"] as? Date
         linkPerCommand = rawValue["linkPerCommand"] as? Bool ?? false
         ownDeliveryIds = rawValue["ownDeliveryIds"] as? [String: Date] ?? [:]
@@ -71,6 +75,7 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
         var raw: RawValue = ["controlReleased": controlReleased, "linkPerCommand": linkPerCommand, "ownDeliveryIds": ownDeliveryIds,
                              "closedMilliunits": closedMilliunits, "basalTodayMilliunits": basalTodayMilliunits]
         raw["controlTakenAt"] = controlTakenAt
+        raw["takenThroughSequenceNum"] = takenThroughSequenceNum.map { NSNumber(value: $0) }
         raw["otherControllerDetectedAt"] = otherControllerDetectedAt
         raw["throughSequenceNum"] = throughSequenceNum.map { NSNumber(value: $0) }
         raw["basalDay"] = basalDay.map { NSNumber(value: $0) }
@@ -83,6 +88,7 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
         var shared = self
         shared.controlReleased = false
         shared.controlTakenAt = nil
+        shared.takenThroughSequenceNum = nil
         shared.otherControllerDetectedAt = nil
         shared.linkPerCommand = false
         return shared
@@ -197,6 +203,7 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         state.handoff.controlReleased = false
         state.handoff.otherControllerDetectedAt = nil
         state.handoff.controlTakenAt = now
+        state.handoff.takenThroughSequenceNum = nil
         notifyDelegateStateUpdated()
         bluetooth.pumpManagerWasAdopted()
         syncPumpData { [weak self] lastSync in
@@ -247,6 +254,7 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         reported.pumpState.peripheralUuid = current.pumpState.peripheralUuid
         reported.handoff.controlReleased = true
         reported.handoff.controlTakenAt = current.handoff.controlTakenAt
+        reported.handoff.takenThroughSequenceNum = current.handoff.takenThroughSequenceNum
         reported.handoff.otherControllerDetectedAt = current.handoff.otherControllerDetectedAt
         reported.handoff.linkPerCommand = current.handoff.linkPerCommand
         reported.handoff.ownDeliveryIds.merge(current.handoff.ownDeliveryIds) { max($0, $1) }
@@ -270,6 +278,12 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         }
     }
 
+    /// A history pass's status read, which gives the pump's newest record.
+    func noteHistoryStatus(newest: UInt32, readAt: Date) {
+        guard let takenAt = state.handoff.controlTakenAt, readAt >= takenAt, state.handoff.takenThroughSequenceNum == nil else { return }
+        state.handoff.takenThroughSequenceNum = newest
+    }
+
     /// Every history record read lands here; they are counted once each from the session's store, in sequence and
     /// only as far as the store has them without a gap: the pump streams a read newest first, one record at a time.
     func observeHandoffHistory(_ logs: [HistoryLog]) {
@@ -287,6 +301,12 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         }
         guard let last = fresh.last else { return }
 
+        // Nothing is judged before the first count, nor from before this controller's take
+        let judges = { (sequenceNum: UInt32) -> Bool in
+            guard through != nil else { return false }
+            guard handoff.controlTakenAt != nil else { return true }
+            return handoff.takenThroughSequenceNum.map { sequenceNum > $0 } ?? false
+        }
         var foreign: [String] = []
         for log in fresh {
             switch log {
@@ -300,10 +320,10 @@ extension TandemPumpManager: ExclusiveDeviceControl {
                 handoff.basalTodayMilliunits = TandemPumpCapabilities.milliunits(Double(daily.dailyTotalBasal))
             case let completed as BolusCompletedHistoryLog:
                 handoff.closedMilliunits += TandemPumpCapabilities.milliunits(Double(completed.insulinDelivered))
-            case let temp as SetTempRateResponseHistoryLog where through != nil:
+            case let temp as SetTempRateResponseHistoryLog where judges(temp.sequenceNum):
                 let id = TandemHandoffState.tempRate(temp.tempRateId)
                 if temp.status == 0, temp.tempRateId > 0, handoff.ownDeliveryIds[id] == nil { foreign.append(id) }
-            case let grant as BolusPermissionChangeHistoryLog where through != nil:
+            case let grant as BolusPermissionChangeHistoryLog where judges(grant.sequenceNum):
                 // The grant record names its source: 1 an app over Bluetooth, 2 Control-IQ, 3 the pump's screen
                 let id = TandemHandoffState.bolus(grant.bolusId)
                 if grant.unknownU8At12 == 1, grant.bolusId > 0, handoff.ownDeliveryIds[id] == nil { foreign.append(id) }

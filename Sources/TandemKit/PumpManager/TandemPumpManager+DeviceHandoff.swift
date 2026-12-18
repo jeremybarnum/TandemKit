@@ -49,9 +49,11 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
     var closedMilliunits = 0
     var basalDay: UInt32?
     var basalTodayMilliunits = 0
-    /// When the pump's log stood at the last record counted, by a history pass that read it to its end. The total moves
-    /// in 5-minute basal cycles, so it is right at this time to within one cycle's basal.
+    /// When the pump's log stood at the last record counted, by a history pass that read it to its end, and the total
+    /// then. The total moves in 5-minute basal cycles, so it is right at this time to within one cycle's basal. Taken
+    /// together at the pass's end: the running total moves as the pass reads, ahead of the pass's date.
     var countedAt: Date?
+    var countedMilliunits: Int?
 
     /// This controller's own relationship to the pump, which never travels
     static let localKeys = ["controlReleased", "controlTakenAt", "takenThroughSequenceNum", "otherControllerDetectedAt", "linkPerCommand"]
@@ -70,6 +72,7 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
         basalDay = (rawValue["basalDay"] as? NSNumber)?.uint32Value
         basalTodayMilliunits = rawValue["basalTodayMilliunits"] as? Int ?? 0
         countedAt = rawValue["countedAt"] as? Date
+        countedMilliunits = rawValue["countedMilliunits"] as? Int
     }
 
     public var rawValue: RawValue {
@@ -81,6 +84,7 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
         raw["throughSequenceNum"] = throughSequenceNum.map { NSNumber(value: $0) }
         raw["basalDay"] = basalDay.map { NSNumber(value: $0) }
         raw["countedAt"] = countedAt
+        raw["countedMilliunits"] = countedMilliunits
         return raw
     }
 
@@ -375,8 +379,8 @@ extension TandemPumpManager: PumpDeliveryOdometer {
     /// last history read. Unknown until the pump's history has been read once.
     public var deliveredUnits: (units: Double, at: Date)? {
         let handoff = state.handoff
-        guard let at = handoff.countedAt, handoff.basalDay != nil else { return nil }
-        return (Double(handoff.closedMilliunits + handoff.basalTodayMilliunits) / 1000, at)
+        guard let at = handoff.countedAt, let milliunits = handoff.countedMilliunits, handoff.basalDay != nil else { return nil }
+        return (Double(milliunits) / 1000, at)
     }
 
     /// The pump's history counts in thousandths; a hundredth is within its rounding
@@ -389,12 +393,16 @@ extension TandemPumpManager: PumpDeliveryOdometer {
         state.handoff.controlTakenAt != nil
     }
 
+    /// The pump counts a bolus whole at its BolusCompleted record, while the host counts this controller's own bolus
+    /// from its start over the span it was told, so no reading is dated while the host still holds it unfinalized.
     func noteHistoryPass(_ outcome: HistoryBackfillCoordinator.TickOutcome) {
+        guard state.bolusDose == nil, state.pendingBolusFinalization == nil else { return }
         guard outcome.readsThroughPumpEnd, let end = outcome.pumpSequenceRange?.upperBound,
               let through = state.handoff.throughSequenceNum, through >= end,
               state.handoff.countedAt.map({ $0 < outcome.startedAt }) ?? true
         else { return }
         state.handoff.countedAt = outcome.startedAt
+        state.handoff.countedMilliunits = state.handoff.closedMilliunits + state.handoff.basalTodayMilliunits
     }
 
     public func refreshDeliveredUnits() async -> Bool {

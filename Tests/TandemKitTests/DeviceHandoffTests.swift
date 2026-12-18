@@ -18,6 +18,7 @@ final class DeviceHandoffTests: XCTestCase {
         state.pumpState.peripheralUuid = "11111111-1111-1111-1111-111111111111"
         state.handoff.throughSequenceNum = 0
         state.handoff.countedAt = Date(timeIntervalSince1970: 0)
+        state.handoff.countedMilliunits = 0
         manager = TandemPumpManager(state: state, bluetooth: bluetooth)
     }
 
@@ -51,12 +52,19 @@ final class DeviceHandoffTests: XCTestCase {
                                    reasonId: 0, rpaTimeout: 15)
     }
 
+    /// The total as a history pass that read the pump's log to its end dates it.
+    private func countedUnits() -> Double? {
+        let through = manager.state.handoff.throughSequenceNum ?? 0
+        manager.noteHistoryPass(pass(startedAt: Date(), pumpEnd: through, readTo: through))
+        return manager.deliveredUnits?.units
+    }
+
     func testHistoryStreamedNewestFirstIsCountedInFull() {
         manager.storeHistoryLogs([dailyBasal(3, 0.2)])
         manager.storeHistoryLogs([bolus(2, id: 7, 0.5)])
         manager.storeHistoryLogs([dailyBasal(1, 0.1)])
 
-        XCTAssertEqual(manager.deliveredUnits?.units ?? 0, 0.7, accuracy: 0.0001)
+        XCTAssertEqual(countedUnits() ?? 0, 0.7, accuracy: 0.0001)
         XCTAssertEqual(manager.state.handoff.throughSequenceNum, 3)
     }
 
@@ -79,16 +87,31 @@ final class DeviceHandoffTests: XCTestCase {
         XCTAssertEqual(manager.deliveredUnits?.at, read)
     }
 
+    func testARecordReadDuringAPassIsNotInTheTotalUntilThePassDatesIt() {
+        manager.storeHistoryLogs([dailyBasal(1, 0.1)])
+        let first = Date(timeIntervalSince1970: 1_000)
+        manager.noteHistoryPass(pass(startedAt: first, pumpEnd: 1, readTo: 1))
+
+        manager.storeHistoryLogs([bolus(2, id: 7, 0.5)])
+        XCTAssertEqual(manager.deliveredUnits?.units ?? 0, 0.1, accuracy: 0.0001)
+        XCTAssertEqual(manager.deliveredUnits?.at, first)
+
+        let second = Date(timeIntervalSince1970: 2_000)
+        manager.noteHistoryPass(pass(startedAt: second, pumpEnd: 2, readTo: 2))
+        XCTAssertEqual(manager.deliveredUnits?.units ?? 0, 0.6, accuracy: 0.0001)
+        XCTAssertEqual(manager.deliveredUnits?.at, second)
+    }
+
     func testANewDayKeepsTheDayBeforesBasal() {
         manager.storeHistoryLogs([dailyBasal(1, 1.5), dailyBasal(2, 0.1, day: Self.day + 86400)])
 
-        XCTAssertEqual(manager.deliveredUnits?.units ?? 0, 1.6, accuracy: 0.0001)
+        XCTAssertEqual(countedUnits() ?? 0, 1.6, accuracy: 0.0001)
     }
 
     func testTheTotalIsUnknownUntilADailyBasalRecordIsRead() {
         manager.storeHistoryLogs([bolus(1, id: 7, 0.5)])
 
-        XCTAssertNil(manager.deliveredUnits)
+        XCTAssertNil(countedUnits())
     }
 
     func testAnAppTempThePumpGaveThisControllerIsItsOwn() {
@@ -150,6 +173,19 @@ final class DeviceHandoffTests: XCTestCase {
 
     func testAPumpNeverHandedOffSendsNoBatchForItsTotal() {
         XCTAssertEqual(batchesWhenTheSyncCompletes(), 0)
+    }
+
+    func testNoTotalIsDatedWhileThisControllersBolusIsUnfinalized() {
+        manager.storeHistoryLogs([dailyBasal(1, 2.0)])
+        manager.state.bolusDose = UnfinalizedDose(units: 1.0, duration: 60, activationType: .manualNoRecommendation, insulinType: nil,
+                                                  bolusId: 9, now: Date())
+        manager.noteHistoryPass(passThrough(1, at: Date()))
+        XCTAssertEqual(manager.deliveredUnits?.at, Date(timeIntervalSince1970: 0))
+
+        manager.state.bolusDose = nil
+        let after = Date()
+        manager.noteHistoryPass(passThrough(1, at: after))
+        XCTAssertEqual(manager.deliveredUnits?.at, after)
     }
 
     func testABorrowerHoldsTheLinkThroughItsBolusUntilAMinutePastItsEnd() {
@@ -225,6 +261,7 @@ final class DeviceHandoffTests: XCTestCase {
         XCTAssertNotNil(borrower.otherControllerDetectedAt, "the borrower was not given temp 9 either")
         borrower.state.handoff.otherControllerDetectedAt = nil
         borrower.state.handoff.ownDeliveryIds[TandemHandoffState.tempRate(9)] = Date()
+        borrower.noteHistoryPass(pass(startedAt: Date(), pumpEnd: 2, readTo: 2))
 
         manager.releaseControl()
         await manager.syncDeviceState(from: borrower.exportStateReport())

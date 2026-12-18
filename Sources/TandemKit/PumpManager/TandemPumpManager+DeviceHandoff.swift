@@ -33,6 +33,9 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
     var controlTakenAt: Date?
     /// When this controller found that another had used the pump; it does not connect until it takes control
     var otherControllerDetectedAt: Date?
+    /// This controller adopted the pump: it holds the pump's one link only while its own commands run, so the
+    /// controller that lent the pump can reach it between them to take it back
+    var linkPerCommand = false
     /// The temp-rate and bolus ids the pump gave this controller or the one it shared with ("t12", "b7"), and when
     var ownDeliveryIds: [String: Date] = [:]
     /// The last history record counted, by sequence number
@@ -42,10 +45,12 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
     var closedMilliunits = 0
     var basalDay: UInt32?
     var basalTodayMilliunits = 0
+    /// When the pump's log stood at the last record counted, by a history pass that read it to its end. The total moves
+    /// in 5-minute basal cycles, so it is right at this time to within one cycle's basal.
     var countedAt: Date?
 
     /// This controller's own relationship to the pump, which never travels
-    static let localKeys = ["controlReleased", "controlTakenAt", "otherControllerDetectedAt"]
+    static let localKeys = ["controlReleased", "controlTakenAt", "otherControllerDetectedAt", "linkPerCommand"]
 
     init() {}
 
@@ -53,6 +58,7 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
         controlReleased = rawValue["controlReleased"] as? Bool ?? false
         controlTakenAt = rawValue["controlTakenAt"] as? Date
         otherControllerDetectedAt = rawValue["otherControllerDetectedAt"] as? Date
+        linkPerCommand = rawValue["linkPerCommand"] as? Bool ?? false
         ownDeliveryIds = rawValue["ownDeliveryIds"] as? [String: Date] ?? [:]
         throughSequenceNum = (rawValue["throughSequenceNum"] as? NSNumber)?.uint32Value
         closedMilliunits = rawValue["closedMilliunits"] as? Int ?? 0
@@ -62,7 +68,7 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
     }
 
     public var rawValue: RawValue {
-        var raw: RawValue = ["controlReleased": controlReleased, "ownDeliveryIds": ownDeliveryIds,
+        var raw: RawValue = ["controlReleased": controlReleased, "linkPerCommand": linkPerCommand, "ownDeliveryIds": ownDeliveryIds,
                              "closedMilliunits": closedMilliunits, "basalTodayMilliunits": basalTodayMilliunits]
         raw["controlTakenAt"] = controlTakenAt
         raw["otherControllerDetectedAt"] = otherControllerDetectedAt
@@ -78,6 +84,7 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
         shared.controlReleased = false
         shared.controlTakenAt = nil
         shared.otherControllerDetectedAt = nil
+        shared.linkPerCommand = false
         return shared
     }
 
@@ -124,6 +131,7 @@ extension TandemPumpManagerState {
         state.handoff.controlReleased = false
         state.handoff.controlTakenAt = Date()
         state.handoff.otherControllerDetectedAt = nil
+        state.handoff.linkPerCommand = true
         return state
     }
 
@@ -156,6 +164,10 @@ extension TandemPumpManager: ExclusiveDeviceControl {
     var mayReachPump: Bool {
         let handoff = state.handoff
         return !handoff.controlReleased && handoff.otherControllerDetectedAt == nil
+    }
+
+    var holdsLinkPerCommand: Bool {
+        state.handoff.linkPerCommand
     }
 
     public var isControlReleased: Bool {
@@ -236,6 +248,7 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         reported.handoff.controlReleased = true
         reported.handoff.controlTakenAt = current.handoff.controlTakenAt
         reported.handoff.otherControllerDetectedAt = current.handoff.otherControllerDetectedAt
+        reported.handoff.linkPerCommand = current.handoff.linkPerCommand
         reported.handoff.ownDeliveryIds.merge(current.handoff.ownDeliveryIds) { max($0, $1) }
         reported.issuedAlertIdentifiers = current.issuedAlertIdentifiers
         reported.bolusDose = nil
@@ -299,7 +312,6 @@ extension TandemPumpManager: ExclusiveDeviceControl {
             }
         }
         handoff.throughSequenceNum = last.sequenceNum
-        handoff.countedAt = now
 
         let detected = !foreign.isEmpty && handoff.otherControllerDetectedAt == nil
         if detected {
@@ -329,10 +341,23 @@ extension TandemPumpManager: PumpDeliveryOdometer {
     /// The pump's history counts in thousandths; a hundredth is within its rounding
     public var deliveryPulseUnits: Double { 0.01 }
 
+    func noteHistoryPass(_ outcome: HistoryBackfillCoordinator.TickOutcome) {
+        guard outcome.readsThroughPumpEnd, let end = outcome.pumpSequenceRange?.upperBound,
+              let through = state.handoff.throughSequenceNum, through >= end,
+              state.handoff.countedAt.map({ $0 < outcome.startedAt }) ?? true
+        else { return }
+        state.handoff.countedAt = outcome.startedAt
+    }
+
     public func refreshDeliveredUnits() async -> Bool {
-        await withCheckedContinuation { done in
+        let synced = await withCheckedContinuation { done in
             syncPumpData { lastSync in done.resume(returning: lastSync != nil) }
         }
+        guard synced else { return false }
+        let pass = await withCheckedContinuation { done in
+            historyBackfillCoordinator.afterPass { done.resume(returning: $0) }
+        }
+        return pass?.readsThroughPumpEnd == true
     }
 
     /// Only this controller's own bolus.

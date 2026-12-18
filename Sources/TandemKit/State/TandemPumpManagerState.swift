@@ -753,7 +753,7 @@ public struct TandemPumpManagerState: RawRepresentable, Equatable, CustomDebugSt
     }
 
     public var debugDescription: String {
-        var lines = ["### TandemPumpManagerState", "* onboarded: \(onboarded)"]
+        var lines = ["### TandemPumpManagerState", "* onboarded: \(onboarded)", "* handoff: \(handoff)"]
         lines += debugSection("pumpState", pumpState.debugFields)
         lines += [
             "* isConnected: \(isConnected)",

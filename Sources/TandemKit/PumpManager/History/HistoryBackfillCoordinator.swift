@@ -63,6 +63,7 @@ final class HistoryBackfillCoordinator {
     private var isRunning = false
     /// The pump sends `.bolusChange` at activation and completion, often within one tick.
     private var rerunRequested = false
+    private var passWaiters: [(TickOutcome?) -> Void] = []
 
     /// The span this *session* has read into the store, as distinct from the persisted
     /// watermark.
@@ -87,6 +88,18 @@ final class HistoryBackfillCoordinator {
     /// - Parameter completion: Called once the tick finishes, or with nil if it did no work
     ///   (no serial yet, no status, or another reader holds the history stream). Fires on an
     ///   unspecified queue.
+    /// Waits for the pass under way, or runs one.
+    func afterPass(_ completion: @escaping (TickOutcome?) -> Void) {
+        lock.lock()
+        if isRunning {
+            passWaiters.append(completion)
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+        runTick(completion: completion)
+    }
+
     func runTick(now: Date? = nil, completion: ((TickOutcome?) -> Void)? = nil) {
         let now = now ?? pumpManager?.now ?? Date()
         guard pumpManager?.state.featureFlags.historyBackfill == true else {
@@ -129,6 +142,7 @@ final class HistoryBackfillCoordinator {
                 return
             }
             if let outcome {
+                self.pumpManager?.noteHistoryPass(outcome)
                 self.pumpManager?.reportHistoryDoses(after: outcome, now: now)
             } else {
                 self.pumpManager?.historyTickFailed(startedAt: now)
@@ -138,9 +152,12 @@ final class HistoryBackfillCoordinator {
             self.isRunning = false
             let rerun = self.rerunRequested
             self.rerunRequested = false
+            let waiters = self.passWaiters
+            self.passWaiters = []
             self.lock.unlock()
 
             completion?(outcome)
+            waiters.forEach { $0(outcome) }
             if rerun {
                 self.runTick()
             }

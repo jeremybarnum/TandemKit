@@ -2317,7 +2317,8 @@ public class TandemPumpManager: PumpManager, Pluggable {
     /// the link is down, so what it did meanwhile reaches the host only through a sync.
     func didReconnect() {
         // The host's first poll syncs; a sync that reconnected is in flight, and this joins it.
-        guard canNotifyDelegate else {
+        // A controller holding a link per command reconnects for each; the host's own cycle syncs it
+        guard canNotifyDelegate, !holdsLinkPerCommand else {
             return
         }
         logger.info("Reconnected; syncing")

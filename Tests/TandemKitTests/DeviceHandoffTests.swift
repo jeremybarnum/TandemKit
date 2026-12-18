@@ -1,0 +1,150 @@
+import LoopKit
+@testable import TandemKit
+import XCTest
+
+final class DeviceHandoffTests: XCTestCase {
+    private static let pumpSerial: UInt32 = 654_321
+    private static let day: UInt32 = 6_926 * 86400
+
+    private var bluetooth: StubPumpBluetooth!
+    private var manager: TandemPumpManager!
+
+    override func setUp() {
+        super.setUp()
+        bluetooth = StubPumpBluetooth()
+        var state = TandemPumpManagerState(rawValue: [:])
+        state.pumpState.pumpSerial = Self.pumpSerial
+        state.pumpState.derivedSecret = Data(repeating: 0x5A, count: 32)
+        state.pumpState.peripheralUuid = "11111111-1111-1111-1111-111111111111"
+        state.handoff.throughSequenceNum = 0
+        state.handoff.countedAt = Date(timeIntervalSince1970: 0)
+        manager = TandemPumpManager(state: state, bluetooth: bluetooth)
+    }
+
+    override func tearDown() {
+        manager = nil
+        bluetooth = nil
+        super.tearDown()
+    }
+
+    private func dailyBasal(_ seq: UInt32, _ units: Float, day: UInt32 = DeviceHandoffTests.day) -> HistoryLog {
+        DailyBasalHistoryLog(pumpTimeSec: day + 3600 + seq, sequenceNum: seq, dailyTotalBasal: units, lastBasalRate: 0.85,
+                             iob: 0, finalEventForDay: false, batteryChargeRaw: 80, lipoMv: 4000)
+    }
+
+    private func bolus(_ seq: UInt32, id: Int, _ units: Float) -> HistoryLog {
+        BolusCompletedHistoryLog(pumpTimeSec: Self.day + 3600 + seq, sequenceNum: seq, completionStatusId: 3, bolusId: id,
+                                 iob: 0, insulinDelivered: units, insulinRequested: units)
+    }
+
+    private func appTemp(_ seq: UInt32, id: Int) -> HistoryLog {
+        SetTempRateResponseHistoryLog(pumpTimeSec: Self.day + 3600 + seq, sequenceNum: seq, status: 0, unknown11: 0, tempRateId: id)
+    }
+
+    func testHistoryStreamedNewestFirstIsCountedInFull() {
+        manager.storeHistoryLogs([dailyBasal(3, 0.2)])
+        manager.storeHistoryLogs([bolus(2, id: 7, 0.5)])
+        manager.storeHistoryLogs([dailyBasal(1, 0.1)])
+
+        XCTAssertEqual(manager.deliveredUnits?.units ?? 0, 0.7, accuracy: 0.0001)
+        XCTAssertEqual(manager.state.handoff.throughSequenceNum, 3)
+    }
+
+    private func pass(startedAt: Date, pumpEnd: UInt32, readTo: UInt32) -> HistoryBackfillCoordinator.TickOutcome {
+        HistoryBackfillCoordinator.TickOutcome(
+            bookkeeping: HistoryBackfillState(firstSeenPumpSerial: Self.pumpSerial, now: startedAt), rangesRead: [],
+            sessionCovered: 1 ... readTo, isDeepBackfillComplete: true, emitFloor: .distantPast, startedAt: startedAt,
+            pumpSequenceRange: 1 ... pumpEnd
+        )
+    }
+
+    func testTheTotalIsDatedByTheLastPassThatReadThePumpsLogToItsEnd() {
+        manager.storeHistoryLogs([dailyBasal(1, 0.1), dailyBasal(2, 0.2)])
+        let read = Date(timeIntervalSince1970: 1_000)
+
+        manager.noteHistoryPass(pass(startedAt: read, pumpEnd: 3, readTo: 3))
+        XCTAssertEqual(manager.deliveredUnits?.at, Date(timeIntervalSince1970: 0), "record 3 is not counted yet")
+
+        manager.noteHistoryPass(pass(startedAt: read, pumpEnd: 2, readTo: 2))
+        XCTAssertEqual(manager.deliveredUnits?.at, read)
+    }
+
+    func testANewDayKeepsTheDayBeforesBasal() {
+        manager.storeHistoryLogs([dailyBasal(1, 1.5), dailyBasal(2, 0.1, day: Self.day + 86400)])
+
+        XCTAssertEqual(manager.deliveredUnits?.units ?? 0, 1.6, accuracy: 0.0001)
+    }
+
+    func testTheTotalIsUnknownUntilADailyBasalRecordIsRead() {
+        manager.storeHistoryLogs([bolus(1, id: 7, 0.5)])
+
+        XCTAssertNil(manager.deliveredUnits)
+    }
+
+    func testAnAppTempThePumpGaveThisControllerIsItsOwn() {
+        manager.state.handoff.ownDeliveryIds[TandemHandoffState.tempRate(4)] = Date()
+        manager.storeHistoryLogs([appTemp(1, id: 4)])
+
+        XCTAssertNil(manager.otherControllerDetectedAt)
+        XCTAssertTrue(manager.mayReachPump)
+    }
+
+    func testAnAppTempNeitherControllerWasGivenStopsThisOneUntilItTakesControl() {
+        manager.storeHistoryLogs([appTemp(1, id: 5)])
+
+        XCTAssertNotNil(manager.otherControllerDetectedAt)
+        XCTAssertFalse(manager.mayReachPump)
+
+        manager.takeControl()
+        XCTAssertNil(manager.otherControllerDetectedAt)
+    }
+
+    func testTheExportCarriesTheKeyButNotThisControllersRelationship() {
+        manager.state.handoff.controlReleased = true
+        manager.state.handoff.ownDeliveryIds[TandemHandoffState.bolus(7)] = Date()
+
+        let exported = TandemPumpManagerState(rawValue: manager.exportConfiguration().state)
+        XCTAssertFalse(exported.handoff.controlReleased)
+        XCTAssertNotNil(exported.handoff.ownDeliveryIds[TandemHandoffState.bolus(7)])
+        XCTAssertEqual(exported.pumpState.derivedSecret, manager.state.pumpState.derivedSecret)
+
+        let reported = (manager.exportStateReport().state["pump"] as? [String: Any]).map(TandemPumpManagerState.init(rawValue:))
+        XCTAssertNotNil(reported)
+        XCTAssertNil(reported?.pumpState.derivedSecret)
+    }
+
+    func testAnAdopterWithoutAHandleOfItsOwnKeepsTheExportersAndSearches() {
+        let configuration = manager.exportConfiguration()
+
+        let adopted = TandemPumpManagerState.adopted(configuration, localState: nil)
+        XCTAssertEqual(adopted?.pumpState.peripheralUuid, "11111111-1111-1111-1111-111111111111")
+        XCTAssertTrue(TandemPumpManager.takeControlNeedsSearch(adopting: configuration, localState: nil))
+
+        let own: [String: Any] = ["pumpSerial": NSNumber(value: Self.pumpSerial), "peripheralUuid": "22222222-2222-2222-2222-222222222222"]
+        XCTAssertEqual(TandemPumpManagerState.adopted(configuration, localState: own)?.pumpState.peripheralUuid,
+                       "22222222-2222-2222-2222-222222222222")
+        XCTAssertFalse(TandemPumpManager.takeControlNeedsSearch(adopting: configuration, localState: own))
+    }
+
+    func testTakingBackTheBorrowersReportKeepsThisControllersKeyAndHandle() async {
+        let borrower = TandemPumpManager(
+            state: TandemPumpManagerState.adopted(manager.exportConfiguration(), localState: nil)!,
+            bluetooth: StubPumpBluetooth()
+        )
+        borrower.state.pumpState.peripheralUuid = "22222222-2222-2222-2222-222222222222"
+        borrower.storeHistoryLogs([appTemp(1, id: 9), dailyBasal(2, 0.3)])
+        XCTAssertNotNil(borrower.otherControllerDetectedAt, "the borrower was not given temp 9 either")
+        borrower.state.handoff.otherControllerDetectedAt = nil
+        borrower.state.handoff.ownDeliveryIds[TandemHandoffState.tempRate(9)] = Date()
+
+        manager.releaseControl()
+        await manager.syncDeviceState(from: borrower.exportStateReport())
+
+        XCTAssertTrue(manager.isControlReleased)
+        XCTAssertEqual(manager.state.handoff.throughSequenceNum, 2)
+        XCTAssertNotNil(manager.state.handoff.ownDeliveryIds[TandemHandoffState.tempRate(9)])
+        XCTAssertNotNil(manager.state.pumpState.derivedSecret)
+        XCTAssertEqual(manager.state.pumpState.peripheralUuid, "11111111-1111-1111-1111-111111111111")
+        XCTAssertEqual(manager.deliveredUnits?.units ?? 0, 0.3, accuracy: 0.0001)
+    }
+}

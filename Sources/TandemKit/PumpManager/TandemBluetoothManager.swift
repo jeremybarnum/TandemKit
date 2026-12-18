@@ -385,6 +385,10 @@ class TandemBluetoothManager: NSObject, PumpBluetoothConnection {
                 completion(PumpCommError.pumpNotConnected)
                 return
             }
+            if automatic, self.pumpManager?.holdsLinkPerCommand == true {
+                completion(PumpCommError.pumpNotConnected)
+                return
+            }
             if automatic, self.isJpakeFailureLimitReached {
                 self.logger.info("The pump keeps ending the handshake; not reconnecting automatically")
                 completion(PumpCommError.pumpNotConnected)
@@ -402,6 +406,20 @@ class TandemBluetoothManager: NSObject, PumpBluetoothConnection {
                 self.pumpManager?.didReconnect()
             }
             completion(error)
+            // Behind the jobs already queued: the link goes once they are done
+            if self.pumpManager?.holdsLinkPerCommand == true {
+                self.commandQueue.async { [weak self] in
+                    guard let self, self.pumpManager?.holdsLinkPerCommand == true, self.hasLiveSession else { return }
+                    self.logger.info("Commands done; the link is let go, so the controller that lent the pump can reach it")
+                    self.disconnect()
+                    // The peripheral reads connected until CoreBluetooth reports the disconnect, and a job run before
+                    // then would write on the link going down.
+                    let deadline = Date().addingTimeInterval(3)
+                    while self.hasLiveSession, Date() < deadline {
+                        Thread.sleep(forTimeInterval: 0.05)
+                    }
+                }
+            }
         }
     }
 

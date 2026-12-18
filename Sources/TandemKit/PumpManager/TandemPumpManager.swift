@@ -385,6 +385,13 @@ public class TandemPumpManager: PumpManager, Pluggable {
         state.rawValue
     }
 
+    /// Takes on a pump another controller exported (`TandemPumpManager+DeviceHandoff.swift`). Here, not in that
+    /// extension: the class is not final, so the protocol's initializer must be a required one.
+    public required convenience init?(adopting configuration: SharedPluginConfiguration, localState: [String: Any]?) {
+        guard let state = TandemPumpManagerState.adopted(configuration, localState: localState) else { return nil }
+        self.init(state: state)
+    }
+
     public var status: PumpManagerStatus {
         TandemPumpManager.makeStatus(from: state)
     }

@@ -1,0 +1,343 @@
+//
+//  TandemPumpManager+DeviceHandoff.swift
+//  TandemKit
+//
+//  Sharing the pump with another controller: export, adopt, release, take, report, the delivered total both
+//  controllers audit against, and telling that another controller used the pump.
+//
+//  A Mobi takes one app at a time and lets in whoever holds the secret pairing derived: the export carries it, so the
+//  adopter connects without pairing again. The host keeps one controller at a time (one releases before the other
+//  takes). The state travels whole, ledgers and history cursor included, so a controller taking the pump back books
+//  nothing the other booked: that history is behind the cursor, and its doses are in the ledgers as reported. A bolus
+//  under way stays with the controller that started it.
+//
+//  The pump keeps no running total. The delivered total is built from its history: each day's basal from its
+//  DailyBasal records, written each 5-minute basal cycle, and each bolus's delivered amount from BolusCompleted.
+//
+//  Another controller: the pump records each temp rate an app sets (SetTempRateResponse, with the temp's id) and each
+//  bolus an app starts (the BolusPermissionChange grant, with the bolus id and its source). A controller remembers the
+//  ids the pump gave it, and they travel with the state; an app's id in the history that neither controller was given
+//  is another controller's. A temp or bolus set on the pump's own screen is not an app's and is not counted.
+//
+
+import Foundation
+import LoopKit
+
+/// What sharing the pump needs kept, beside the driver's own state.
+public struct TandemHandoffState: RawRepresentable, Equatable {
+    public typealias RawValue = [String: Any]
+
+    /// This controller has let the pump go: it does not connect until it takes control
+    var controlReleased = false
+    /// When this controller last took control: ready once the pump has answered since
+    var controlTakenAt: Date?
+    /// When this controller found that another had used the pump; it does not connect until it takes control
+    var otherControllerDetectedAt: Date?
+    /// The temp-rate and bolus ids the pump gave this controller or the one it shared with ("t12", "b7"), and when
+    var ownDeliveryIds: [String: Date] = [:]
+    /// The last history record counted, by sequence number
+    var throughSequenceNum: UInt32?
+    /// The delivered total, in milliunits: what was counted before `basalDay` (a day on the pump's clock), that day's
+    /// basal so far, and when the history was last read
+    var closedMilliunits = 0
+    var basalDay: UInt32?
+    var basalTodayMilliunits = 0
+    var countedAt: Date?
+
+    /// This controller's own relationship to the pump, which never travels
+    static let localKeys = ["controlReleased", "controlTakenAt", "otherControllerDetectedAt"]
+
+    init() {}
+
+    public init?(rawValue: RawValue) {
+        controlReleased = rawValue["controlReleased"] as? Bool ?? false
+        controlTakenAt = rawValue["controlTakenAt"] as? Date
+        otherControllerDetectedAt = rawValue["otherControllerDetectedAt"] as? Date
+        ownDeliveryIds = rawValue["ownDeliveryIds"] as? [String: Date] ?? [:]
+        throughSequenceNum = (rawValue["throughSequenceNum"] as? NSNumber)?.uint32Value
+        closedMilliunits = rawValue["closedMilliunits"] as? Int ?? 0
+        basalDay = (rawValue["basalDay"] as? NSNumber)?.uint32Value
+        basalTodayMilliunits = rawValue["basalTodayMilliunits"] as? Int ?? 0
+        countedAt = rawValue["countedAt"] as? Date
+    }
+
+    public var rawValue: RawValue {
+        var raw: RawValue = ["controlReleased": controlReleased, "ownDeliveryIds": ownDeliveryIds,
+                             "closedMilliunits": closedMilliunits, "basalTodayMilliunits": basalTodayMilliunits]
+        raw["controlTakenAt"] = controlTakenAt
+        raw["otherControllerDetectedAt"] = otherControllerDetectedAt
+        raw["throughSequenceNum"] = throughSequenceNum.map { NSNumber(value: $0) }
+        raw["basalDay"] = basalDay.map { NSNumber(value: $0) }
+        raw["countedAt"] = countedAt
+        return raw
+    }
+
+    /// The handoff facts for another controller: the ids, cursor and total, none of this controller's relationship
+    var shared: TandemHandoffState {
+        var shared = self
+        shared.controlReleased = false
+        shared.controlTakenAt = nil
+        shared.otherControllerDetectedAt = nil
+        return shared
+    }
+
+    /// An id is remembered as long as its temp can run and its cycles be reconciled
+    static let idMemory: TimeInterval = .hours(72 + 24)
+
+    mutating func remember(_ id: String, at now: Date) {
+        ownDeliveryIds = ownDeliveryIds.filter { now.timeIntervalSince($0.value) < Self.idMemory }
+        ownDeliveryIds[id] = now
+    }
+
+    static func tempRate(_ id: Int) -> String { "t\(id)" }
+    static func bolus(_ id: Int) -> String { "b\(id)" }
+}
+
+extension TandemPumpManagerState {
+    /// For another controller: the pump's facts, its ledgers and the means to connect, none of this controller's
+    /// relationship to it. The Bluetooth handle travels, as a stand-in, for an adopter without one of its own.
+    var shared: [String: Any] {
+        var shared = TandemPumpManagerState(rawValue: rawValue)
+        shared.handoff = handoff.shared
+        shared.bolusDose = nil
+        shared.pendingBolusFinalization = nil
+        shared.bolusState = .noBolus
+        shared.issuedAlertIdentifiers = []
+        return shared.rawValue
+    }
+
+    /// For the controller that let the pump go: the shared facts without the means to connect.
+    var reported: [String: Any] {
+        var reported = TandemPumpManagerState(rawValue: shared)
+        reported.pumpState.derivedSecret = nil
+        reported.pumpState.pincode = nil
+        reported.pumpState.serverNonce = nil
+        return reported.rawValue
+    }
+
+    static func adopted(_ configuration: SharedPluginConfiguration, localState: [String: Any]?) -> TandemPumpManagerState? {
+        guard configuration.managerIdentifier == TandemPumpManager.pluginIdentifier else { return nil }
+        var state = TandemPumpManagerState(rawValue: configuration.state)
+        guard state.pumpState.derivedSecret != nil, let serial = state.pumpState.pumpSerial else { return nil }
+        // This controller's own handle, when it has met this pump; else the exporter's
+        state.pumpState.peripheralUuid = handle(in: localState, forSerial: serial) ?? state.pumpState.peripheralUuid
+        state.handoff.controlReleased = false
+        state.handoff.controlTakenAt = Date()
+        state.handoff.otherControllerDetectedAt = nil
+        return state
+    }
+
+    static func handle(in localState: [String: Any]?, forSerial serial: UInt32) -> String? {
+        guard let localState, (localState["pumpSerial"] as? NSNumber)?.uint32Value == serial else { return nil }
+        return localState["peripheralUuid"] as? String
+    }
+}
+
+// MARK: - Configuration sharing
+
+extension TandemPumpManager: PluginConfigurationSharing {
+    // `init(adopting:localState:)` is in the class itself (a required initializer): TandemPumpManager.swift
+
+    public func exportConfiguration() -> SharedPluginConfiguration {
+        SharedPluginConfiguration(managerIdentifier: pluginIdentifier, asOf: state.lastReconciliation ?? Date(),
+                                  state: state.shared)
+    }
+
+    public var localState: [String: Any]? {
+        guard let serial = state.pumpState.pumpSerial, let handle = state.pumpState.peripheralUuid else { return nil }
+        return ["pumpSerial": NSNumber(value: serial), "peripheralUuid": handle]
+    }
+}
+
+// MARK: - Exclusive control
+
+extension TandemPumpManager: ExclusiveDeviceControl {
+    /// Whether this controller may connect to the pump: the Bluetooth manager's every connect and reconnect asks.
+    var mayReachPump: Bool {
+        let handoff = state.handoff
+        return !handoff.controlReleased && handoff.otherControllerDetectedAt == nil
+    }
+
+    public var isControlReleased: Bool {
+        state.handoff.controlReleased
+    }
+
+    public var hasDevice: Bool {
+        isOnboarded
+    }
+
+    public var otherControllerDetectedAt: Date? {
+        state.handoff.otherControllerDetectedAt
+    }
+
+    /// Stops connecting to the pump and ends the link it has; the secret and the handle are kept.
+    public func releaseControl() {
+        guard !state.handoff.controlReleased else { return }
+        state.handoff.controlReleased = true
+        notifyDelegateStateUpdated()
+        bluetooth.disconnect()
+        logger.info("[release] control released; the link is dropped and not reconnected")
+    }
+
+    /// Lifts a release, or a stop after another controller was found, and reads the pump.
+    public func takeControl() {
+        logger.info("[take] taking control\(state.handoff.controlReleased ? " again" : "")")
+        state.handoff.controlReleased = false
+        state.handoff.otherControllerDetectedAt = nil
+        state.handoff.controlTakenAt = now
+        notifyDelegateStateUpdated()
+        bluetooth.pumpManagerWasAdopted()
+        syncPumpData { [weak self] lastSync in
+            guard let self else { return }
+            self.logger.info("[take] \(self.isControlReady ? "pump answered" : "no answer yet")")
+            guard self.isControlReady else { return }
+            self.pumpDelegate.notify { delegate in
+                await delegate?.deviceManagerControlDidBecomeReady(self)
+            }
+        }
+    }
+
+    /// The pump has answered since control was taken
+    public var isControlReady: Bool {
+        guard mayReachPump else { return false }
+        guard let takenAt = state.handoff.controlTakenAt else { return true }
+        return (state.lastReconciliation ?? .distantPast) >= takenAt
+    }
+
+    public static func takeControlNeedsSearch(adopting configuration: SharedPluginConfiguration, localState: [String: Any]?) -> Bool {
+        guard let serial = TandemPumpManagerState(rawValue: configuration.state).pumpState.pumpSerial else { return false }
+        return TandemPumpManagerState.handle(in: localState, forSerial: serial) == nil
+    }
+
+    public func exportStateReport() -> DeviceStateReport {
+        DeviceStateReport(managerIdentifier: pluginIdentifier, asOf: state.lastReconciliation ?? Date(),
+                          state: isOnboarded ? ["pump": state.reported] : [:])
+    }
+
+    /// The borrower's latest report, taken on whole while released: its ledgers and history cursor, so nothing it
+    /// booked is booked again here, and the ids it was given. This controller keeps its means to connect, its handle,
+    /// and its own relationship to the pump.
+    public func syncDeviceState(from report: DeviceStateReport) async {
+        guard state.handoff.controlReleased, report.managerIdentifier == pluginIdentifier else { return }
+        guard let raw = report.state["pump"] as? [String: Any] else {
+            logger.info("[release] the other controller reports no pump; this copy is kept")
+            return
+        }
+        var reported = TandemPumpManagerState(rawValue: raw)
+        let current = state
+        guard reported.pumpState.pumpSerial == current.pumpState.pumpSerial else {
+            logger.info("[release] the other controller reports a different pump; this copy is kept")
+            return
+        }
+        reported.pumpState.derivedSecret = current.pumpState.derivedSecret
+        reported.pumpState.pincode = current.pumpState.pincode
+        reported.pumpState.serverNonce = current.pumpState.serverNonce
+        reported.pumpState.peripheralUuid = current.pumpState.peripheralUuid
+        reported.handoff.controlReleased = true
+        reported.handoff.controlTakenAt = current.handoff.controlTakenAt
+        reported.handoff.otherControllerDetectedAt = current.handoff.otherControllerDetectedAt
+        reported.handoff.ownDeliveryIds.merge(current.handoff.ownDeliveryIds) { max($0, $1) }
+        reported.issuedAlertIdentifiers = current.issuedAlertIdentifiers
+        reported.bolusDose = nil
+        reported.pendingBolusFinalization = nil
+        reported.bolusState = .noBolus
+        state = reported
+        notifyDelegateStateUpdated()
+        logger.info("[release] pump state taken on from the other controller's report, history through \(reported.handoff.throughSequenceNum.map { "\($0)" } ?? "none")")
+    }
+
+    // MARK: Reading what the pump says
+
+    /// A temp rate or bolus the pump gave this controller: from every response, in the one place they all pass.
+    func noteOwnDelivery<R>(_ response: R?) {
+        if let temp = response as? SetTempRateResponse, temp.status == 0, temp.tempRateId > 0 {
+            state.handoff.remember(TandemHandoffState.tempRate(temp.tempRateId), at: now)
+        } else if let permission = response as? BolusPermissionResponse, permission.isPermissionGranted {
+            state.handoff.remember(TandemHandoffState.bolus(permission.bolusId), at: now)
+        }
+    }
+
+    /// Every history record read lands here; they are counted once each from the session's store, in sequence and
+    /// only as far as the store has them without a gap: the pump streams a read newest first, one record at a time.
+    func observeHandoffHistory(_ logs: [HistoryLog]) {
+        guard !logs.isEmpty, let serial = historyLogStoreSerial?.rawValue else { return }
+        var handoff = state.handoff
+        let through = handoff.throughSequenceNum
+        guard let first = through.map({ $0 + 1 }) ?? (try? historyLogStore.oldest(pumpSerial: serial))?.sequenceNum,
+              let newest = (try? historyLogStore.newest(pumpSerial: serial))?.sequenceNum, newest >= first,
+              let stored = try? historyLogStore.logs(pumpSerial: serial, in: first ... newest)
+        else { return }
+        var fresh: [HistoryLog] = []
+        for record in stored.sorted(by: { $0.sequenceNum < $1.sequenceNum }) {
+            guard record.sequenceNum == first + UInt32(fresh.count) else { break }
+            fresh.append(record.parsed())
+        }
+        guard let last = fresh.last else { return }
+
+        var foreign: [String] = []
+        for log in fresh {
+            switch log {
+            case let daily as DailyBasalHistoryLog:
+                let day = daily.pumpTimeSec / 86400
+                if let current = handoff.basalDay, day < current { break }
+                if let current = handoff.basalDay, day > current {
+                    handoff.closedMilliunits += handoff.basalTodayMilliunits
+                }
+                handoff.basalDay = day
+                handoff.basalTodayMilliunits = TandemPumpCapabilities.milliunits(Double(daily.dailyTotalBasal))
+            case let completed as BolusCompletedHistoryLog:
+                handoff.closedMilliunits += TandemPumpCapabilities.milliunits(Double(completed.insulinDelivered))
+            case let temp as SetTempRateResponseHistoryLog where through != nil:
+                let id = TandemHandoffState.tempRate(temp.tempRateId)
+                if temp.status == 0, temp.tempRateId > 0, handoff.ownDeliveryIds[id] == nil { foreign.append(id) }
+            case let grant as BolusPermissionChangeHistoryLog where through != nil:
+                // The grant record names its source: 1 an app over Bluetooth, 2 Control-IQ, 3 the pump's screen
+                let id = TandemHandoffState.bolus(grant.bolusId)
+                if grant.unknownU8At12 == 1, grant.bolusId > 0, handoff.ownDeliveryIds[id] == nil { foreign.append(id) }
+            default:
+                break
+            }
+        }
+        handoff.throughSequenceNum = last.sequenceNum
+        handoff.countedAt = now
+
+        let detected = !foreign.isEmpty && handoff.otherControllerDetectedAt == nil
+        if detected {
+            handoff.otherControllerDetectedAt = now
+        }
+        state.handoff = handoff
+        logger.info("[odometer] history through \(last.sequenceNum): \(Double(handoff.closedMilliunits + handoff.basalTodayMilliunits) / 1000) U\(handoff.basalDay == nil ? " (no daily basal record yet)" : "")")
+        if detected {
+            logger.warning("[other controller] the pump's history has an app's \(foreign.joined(separator: ", ")) that this controller was not given; stopped until control is taken")
+            notifyDelegateStateUpdated()
+            bluetooth.disconnect()
+        }
+    }
+}
+
+// MARK: - Delivered-total odometer
+
+extension TandemPumpManager: PumpDeliveryOdometer {
+    /// The basal of the days counted and today's so far, and every bolus delivered since the count began; as of the
+    /// last history read. Unknown until the pump's history has been read once.
+    public var deliveredUnits: (units: Double, at: Date)? {
+        let handoff = state.handoff
+        guard let at = handoff.countedAt, handoff.basalDay != nil else { return nil }
+        return (Double(handoff.closedMilliunits + handoff.basalTodayMilliunits) / 1000, at)
+    }
+
+    /// The pump's history counts in thousandths; a hundredth is within its rounding
+    public var deliveryPulseUnits: Double { 0.01 }
+
+    public func refreshDeliveredUnits() async -> Bool {
+        await withCheckedContinuation { done in
+            syncPumpData { lastSync in done.resume(returning: lastSync != nil) }
+        }
+    }
+
+    /// Only this controller's own bolus.
+    public var bolusUnderWayEndsAt: Date? {
+        guard let dose = state.bolusDose, dose.estimatedEndDate > now else { return nil }
+        return dose.estimatedEndDate
+    }
+}

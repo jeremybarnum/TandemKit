@@ -39,6 +39,8 @@ public struct TandemPumpManagerState: RawRepresentable, Equatable, CustomDebugSt
     }
 
     public var onboarded: Bool = false
+    /// Sharing the pump with another controller (`TandemPumpManager+DeviceHandoff.swift`)
+    public var handoff = TandemHandoffState()
     public var pumpState: PumpState
     public var isConnected: Bool = false
     public var lastReconciliation: Date?
@@ -209,6 +211,7 @@ public struct TandemPumpManagerState: RawRepresentable, Equatable, CustomDebugSt
         guard lhs.onboarded == rhs.onboarded,
               lhs.pumpState == rhs.pumpState,
               lhs.isConnected == rhs.isConnected,
+              lhs.handoff == rhs.handoff,
               lhs.lastReconciliation == rhs.lastReconciliation,
               lhs.settings == rhs.settings,
               lhs.featureFlags == rhs.featureFlags,
@@ -308,6 +311,7 @@ public struct TandemPumpManagerState: RawRepresentable, Equatable, CustomDebugSt
     public init(rawValue: RawValue) {
         onboarded = rawValue["onboarded"] as? Bool ?? false
         isConnected = false // To prevent having an old isConnected state
+        handoff = (rawValue["handoff"] as? TandemHandoffState.RawValue).flatMap(TandemHandoffState.init(rawValue:)) ?? TandemHandoffState()
         latestInsulinOnBoard = rawValue["latestInsulinOnBoard"] as? Double
         pumpInsulinDuration = (rawValue["pumpInsulinDuration"] as? PumpInsulinDuration.RawValue)
             .flatMap(PumpInsulinDuration.init(rawValue:))
@@ -551,6 +555,7 @@ public struct TandemPumpManagerState: RawRepresentable, Equatable, CustomDebugSt
         var raw: RawValue = [:]
 
         raw["onboarded"] = onboarded
+        raw["handoff"] = handoff.rawValue
         raw["pumpState"] = pumpState.rawValue
         raw["lastReconciliation"] = lastReconciliation?.timeIntervalSinceReferenceDate
         raw["latestInsulinOnBoard"] = latestInsulinOnBoard

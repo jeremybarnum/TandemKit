@@ -139,10 +139,14 @@ class TandemBluetoothManager: NSObject, PumpBluetoothConnection {
         return consecutiveJpakeFailures >= Self.jpakeFailureLimit
     }
 
+    /// False once deactivated, and while the pump manager may not reach the pump: it has let the pump go to another
+    /// controller, or found that another has used it (`TandemPumpManager+DeviceHandoff.swift`).
     var isActive: Bool {
         connectStateLock.lock()
-        defer { connectStateLock.unlock() }
-        return !isDeactivated
+        let deactivated = isDeactivated
+        let pumpManager = _pumpManager
+        connectStateLock.unlock()
+        return !deactivated && pumpManager?.mayReachPump != false
     }
 
     private func setInFlightConnectGroup(_ group: TandemDispatchGroup?) {
@@ -321,7 +325,9 @@ class TandemBluetoothManager: NSObject, PumpBluetoothConnection {
             return nil
         }
 
-        return countingResponse(peripheralManager.write(request, maxChunkSize: maxChunkSize))
+        let response = countingResponse(peripheralManager.write(request, maxChunkSize: maxChunkSize))
+        pumpManager?.noteOwnDelivery(response)
+        return response
     }
 
     func writeUntyped(_ message: any Message, expecting: any Message.Type, maxChunkSize: Int? = nil) -> (any Message)? {

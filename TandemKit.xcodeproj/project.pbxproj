@@ -1554,6 +1554,8 @@
 		FADE7A0000000000000001CB /* Digest in Frameworks */ = {isa = PBXBuildFile; productRef = FADE7A0000000000000001CA /* Digest */; };
 		FADE7A0000000000000001CC /* LoopKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3EEECBC92EC9023C0063D7BC /* LoopKit.framework */; };
 		FADE7B000100000000000003 /* TandemKitWatchPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FADE7B000100000000000001 /* TandemKitWatchPlugin.swift */; };
+		FADE7B0D0100000000000002 /* TandemPumpManager+DeviceHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = FADE7B0D0100000000000001 /* TandemPumpManager+DeviceHandoff.swift */; };
+		FADE7B0D0100000000000003 /* TandemPumpManager+DeviceHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = FADE7B0D0100000000000001 /* TandemPumpManager+DeviceHandoff.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2679,6 +2681,7 @@
 		FFFA4547D228D3D5FF1E8F2E /* CgmStopSessionMsg1HistoryLog.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CgmStopSessionMsg1HistoryLog.swift; sourceTree = "<group>"; };
 		FADE7A0000000000000001D0 /* TandemKit.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = TandemKit.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		FADE7B000100000000000001 /* TandemKitWatchPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TandemKitWatchPlugin.swift"; sourceTree = "<group>"; };
+		FADE7B0D0100000000000001 /* TandemPumpManager+DeviceHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TandemPumpManager+DeviceHandoff.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2827,6 +2830,7 @@
 				1A2FA9492EC8FD0800DF080F /* PumpTelemetryScheduler.swift */,
 				3EF00DD92F0AAFB600776DCD /* TandemDoseProgressReporter.swift */,
 				1A2FA9572EC8FD0800DF080F /* TandemPumpManager.swift */,
+				FADE7B0D0100000000000001 /* TandemPumpManager+DeviceHandoff.swift */,
 				FADE7B000100000000000001 /* TandemKitWatchPlugin.swift */,
 				3EA1CA052FF0A00100A1B2C3 /* TandemPumpManager+Alerts.swift */,
 				3EA22B7B2FBF817F002EBC9F /* TandemPumpManager+StateSync.swift */,
@@ -4610,6 +4614,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FADE7B0D0100000000000002 /* TandemPumpManager+DeviceHandoff.swift in Sources */,
 				1A2FA95F2EC8FD0800DF080F /* PumpState.swift in Sources */,
 				3EE346172EC92751008A07F6 /* Bundle.swift in Sources */,
 				3E0F4D462F2662BC008290A3 /* TandemKitSoundSettingsView.swift in Sources */,
@@ -5720,6 +5725,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FADE7B0D0100000000000003 /* TandemPumpManager+DeviceHandoff.swift in Sources */,
 				FADE7B000100000000000003 /* TandemKitWatchPlugin.swift in Sources */,
 				FADE7A000000000000000001 /* PumpState.swift in Sources */,
 				FADE7A000000000000000002 /* PumpTelemetryScheduler.swift in Sources */,

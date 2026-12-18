@@ -742,7 +742,7 @@ public class TandemPumpManager: PumpManager, Pluggable {
             // Kicked off, not awaited: a backfill slice can take far longer than a sync cycle,
             // and the loop is waiting on `completion` for the status reads above, not on
             // history. Overlapping ticks are dropped by the coordinator.
-            guard self.isAwaitingHistory || self.awaitsHistoryBoluses else {
+            guard self.isAwaitingHistory || self.awaitsHistoryBoluses || self.awaitsHistoryTotal else {
                 self.historyBackfillCoordinator.runTick()
                 completion(self.state.lastReconciliation)
                 return

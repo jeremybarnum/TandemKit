@@ -178,6 +178,14 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         state.handoff.linkPerCommand
     }
 
+    /// A bolus this controller started and has not seen end. Bounded past its estimated end, should the pump's
+    /// notice be lost: the next command's sync reads the bolus then.
+    var holdsLinkForBolus: Bool {
+        guard state.bolusDose != nil || state.bolusState != .noBolus else { return false }
+        guard let end = state.bolusDose?.estimatedEndDate else { return true }
+        return now < end.addingTimeInterval(60)
+    }
+
     public var isControlReleased: Bool {
         state.handoff.controlReleased
     }
@@ -373,6 +381,13 @@ extension TandemPumpManager: PumpDeliveryOdometer {
 
     /// The pump's history counts in thousandths; a hundredth is within its rounding
     public var deliveryPulseUnits: Double { 0.01 }
+
+    /// A controller that has taken the pump in a hand-off: its host checks the delivered total at each batch, and
+    /// the total is dated by the history pass, which runs after the sync's own batch. So its syncs complete only once
+    /// a pass that moved the total has sent a batch and the host has taken it.
+    var awaitsHistoryTotal: Bool {
+        state.handoff.controlTakenAt != nil
+    }
 
     func noteHistoryPass(_ outcome: HistoryBackfillCoordinator.TickOutcome) {
         guard outcome.readsThroughPumpEnd, let end = outcome.pumpSequenceRange?.upperBound,

@@ -33,9 +33,12 @@ extension TandemPumpManager {
             }
             self.reconciliationLog.end(at: self.now)
             self.reconcileHeldHistoryAlert()
-            if !self.isAwaitingHistory {
-                self.releaseHistoryWaiters()
+            guard !self.isAwaitingHistory else { return }
+            guard self.awaitsHistoryTotal else { return self.releaseHistoryWaiters() }
+            if self.state.handoff.countedAt == outcome.startedAt {
+                self.reportReconciliationBoundary()
             }
+            self.notifyHost { [weak self] _ in self?.releaseHistoryWaiters() }
         }
     }
 

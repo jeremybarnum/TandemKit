@@ -410,6 +410,12 @@ class TandemBluetoothManager: NSObject, PumpBluetoothConnection {
             if self.pumpManager?.holdsLinkPerCommand == true {
                 self.commandQueue.async { [weak self] in
                     guard let self, self.pumpManager?.holdsLinkPerCommand == true, self.hasLiveSession else { return }
+                    // Kept through this controller's own bolus: the pump's notice that it ended comes only over a live
+                    // link, and the read that notice starts lets go after it. The lender's take-back waits for a bolus anyway.
+                    if self.pumpManager?.holdsLinkForBolus == true {
+                        self.logger.info("Commands done; the link is kept until this controller's bolus has ended")
+                        return
+                    }
                     self.logger.info("Commands done; the link is let go, so the controller that lent the pump can reach it")
                     self.disconnect()
                     // The peripheral reads connected until CoreBluetooth reports the disconnect, and a job run before

@@ -109,6 +109,59 @@ final class DeviceHandoffTests: XCTestCase {
         XCTAssertNil(manager.otherControllerDetectedAt)
     }
 
+    private func passThrough(_ seq: UInt32, at date: Date) -> HistoryBackfillCoordinator.TickOutcome {
+        HistoryBackfillCoordinator.TickOutcome(
+            bookkeeping: HistoryBackfillState(pumpSerial: Self.pumpSerial, watermark: seq),
+            rangesRead: [1 ... seq],
+            sessionCovered: 1 ... seq,
+            isDeepBackfillComplete: true,
+            emitFloor: .distantPast,
+            startedAt: date,
+            pumpSequenceRange: 1 ... seq
+        )
+    }
+
+    /// The batches the host had been given when a sync waiting on this pass completed, beyond those before it.
+    private func batchesWhenTheSyncCompletes() -> Int {
+        manager.state.featureFlags[.historyBackfill] = true
+        let delegate = MockPumpManagerDelegate()
+        manager.pumpManagerDelegate = delegate
+        manager.waitForDelegateCalls()
+        let before = delegate.pumpEventBatches.count
+        manager.storeHistoryLogs([dailyBasal(1, 2.0)])
+        let outcome = passThrough(1, at: Date())
+        manager.noteHistoryPass(outcome)
+        let completed = expectation(description: "the sync completes")
+        var batches = 0
+        manager.afterHistoryIsReported {
+            batches = delegate.pumpEventBatches.count - before
+            completed.fulfill()
+        }
+        manager.reportHistoryDoses(after: outcome, now: outcome.startedAt)
+        wait(for: [completed], timeout: 5)
+        return batches
+    }
+
+    func testAfterATakeAPassThatDatesTheTotalReachesTheHostBeforeTheSyncCompletes() {
+        manager.state.handoff.controlTakenAt = Date()
+
+        XCTAssertEqual(batchesWhenTheSyncCompletes(), 1)
+    }
+
+    func testAPumpNeverHandedOffSendsNoBatchForItsTotal() {
+        XCTAssertEqual(batchesWhenTheSyncCompletes(), 0)
+    }
+
+    func testABorrowerHoldsTheLinkThroughItsBolusUntilAMinutePastItsEnd() {
+        XCTAssertFalse(manager.holdsLinkForBolus)
+        manager.state.bolusDose = UnfinalizedDose(units: 1.0, duration: 60, activationType: .manualNoRecommendation, insulinType: nil,
+                                                  bolusId: 9, now: Date())
+        XCTAssertTrue(manager.holdsLinkForBolus)
+        manager.state.bolusDose = UnfinalizedDose(units: 1.0, duration: 60, activationType: .manualNoRecommendation, insulinType: nil,
+                                                  bolusId: 9, now: Date().addingTimeInterval(-600))
+        XCTAssertFalse(manager.holdsLinkForBolus)
+    }
+
     func testOnlyAnAppTempAfterTheTakeIsAnotherControllersUse() {
         manager.takeControl()
         manager.storeHistoryLogs([appTemp(1, id: 5)])

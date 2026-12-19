@@ -61,6 +61,9 @@ protocol PumpBluetoothConnection: AnyObject {
 
     func disconnect()
 
+    /// On a borrowed pump, lets the link go once the jobs queued so far are done, unless the pump manager keeps it.
+    func letGoWhenIdle()
+
     /// Permanent teardown for a deleted pump: disconnect and suppress every automatic reconnect so
     /// the session cannot re-establish itself (and re-persist the pump's state) after removal.
     func deactivate()

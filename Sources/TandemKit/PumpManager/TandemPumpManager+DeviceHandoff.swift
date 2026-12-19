@@ -222,6 +222,15 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         return now < end.addingTimeInterval(60)
     }
 
+    /// Why a borrower keeps the pump's link between commands, if it does: its own bolus, whose end the pump tells only
+    /// over a live link, or a history pass under way, whose reads would each connect again and lose the pass to the
+    /// link going down between them. The lender's take-back waits the few seconds either takes.
+    var linkKeptUntil: String? {
+        if holdsLinkForBolus { return "this controller's bolus has ended" }
+        if historyBackfillCoordinator.isPassUnderWay { return "the history pass under way has ended" }
+        return nil
+    }
+
     public var isControlReleased: Bool {
         state.handoff.controlReleased
     }

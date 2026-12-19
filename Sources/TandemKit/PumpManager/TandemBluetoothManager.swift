@@ -373,6 +373,27 @@ class TandemBluetoothManager: NSObject, PumpBluetoothConnection {
         runConnectJob(automatic: false, completion: completion)
     }
 
+    /// On a borrowed pump, lets the link go once the jobs queued so far are done, so the controller that lent the
+    /// pump can reach it, unless this controller keeps the link for work that spans commands.
+    func letGoWhenIdle() {
+        guard pumpManager?.holdsLinkPerCommand == true else { return }
+        commandQueue.async { [weak self] in
+            guard let self, self.pumpManager?.holdsLinkPerCommand == true, self.hasLiveSession else { return }
+            if let until = self.pumpManager?.linkKeptUntil {
+                self.logger.info("Commands done; the link is kept until \(until)")
+                return
+            }
+            self.logger.info("Commands done; the link is let go, so the controller that lent the pump can reach it")
+            self.disconnect()
+            // Until CoreBluetooth reports the disconnect, which ends the session: the peripheral reads disconnecting
+            // before then, and the late report cancels a connect a job started meanwhile.
+            let deadline = Date().addingTimeInterval(3)
+            while self.peripheralManager != nil, Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+    }
+
     func pumpManagerWasAdopted() {
         managerQueue.async { [weak self] in
             guard let self, self.manager?.state == .poweredOn else { return }
@@ -418,26 +439,7 @@ class TandemBluetoothManager: NSObject, PumpBluetoothConnection {
                 self.pumpManager?.didReconnect()
             }
             completion(error)
-            // Behind the jobs already queued: the link goes once they are done
-            if self.pumpManager?.holdsLinkPerCommand == true {
-                self.commandQueue.async { [weak self] in
-                    guard let self, self.pumpManager?.holdsLinkPerCommand == true, self.hasLiveSession else { return }
-                    // Kept through this controller's own bolus: the pump's notice that it ended comes only over a live
-                    // link, and the read that notice starts lets go after it. The lender's take-back waits for a bolus anyway.
-                    if self.pumpManager?.holdsLinkForBolus == true {
-                        self.logger.info("Commands done; the link is kept until this controller's bolus has ended")
-                        return
-                    }
-                    self.logger.info("Commands done; the link is let go, so the controller that lent the pump can reach it")
-                    self.disconnect()
-                    // The peripheral reads connected until CoreBluetooth reports the disconnect, and a job run before
-                    // then would write on the link going down.
-                    let deadline = Date().addingTimeInterval(3)
-                    while self.hasLiveSession, Date() < deadline {
-                        Thread.sleep(forTimeInterval: 0.05)
-                    }
-                }
-            }
+            self.letGoWhenIdle()
         }
     }
 

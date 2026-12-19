@@ -216,6 +216,23 @@ final class DeviceHandoffTests: XCTestCase {
         XCTAssertFalse(manager.holdsLinkForBolus)
     }
 
+    func testABorrowerKeepsTheLinkThroughAHistoryPassAndLetsItGoOnceThePassHasEnded() {
+        manager.state.handoff.linkPerCommand = true
+        var keptDuringPass: String?
+        bluetooth.stub(HistoryLogStatusRequest.self) { _ in
+            keptDuringPass = self.manager.linkKeptUntil
+            return HistoryLogStatusResponse(numEntries: 0, firstSequenceNum: 0, lastSequenceNum: 0)
+        }
+        let ended = expectation(description: "the pass ends")
+        manager.historyBackfillCoordinator.runTick { _ in ended.fulfill() }
+        wait(for: [ended], timeout: 30)
+        let letGo = expectation(for: NSPredicate { _, _ in self.bluetooth.letGoCount == 1 }, evaluatedWith: nil)
+        wait(for: [letGo], timeout: 5)
+
+        XCTAssertEqual(keptDuringPass, "the history pass under way has ended")
+        XCTAssertNil(manager.linkKeptUntil)
+    }
+
     func testOnlyAnAppTempAfterTheTakeIsAnotherControllersUse() {
         manager.takeControl()
         manager.storeHistoryLogs([appTemp(1, id: 5)])

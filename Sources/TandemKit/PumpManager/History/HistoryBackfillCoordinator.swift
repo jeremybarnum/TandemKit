@@ -100,6 +100,12 @@ final class HistoryBackfillCoordinator {
         runTick(completion: completion)
     }
 
+    var isPassUnderWay: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isRunning
+    }
+
     func runTick(now: Date? = nil, completion: ((TickOutcome?) -> Void)? = nil) {
         let now = now ?? pumpManager?.now ?? Date()
         guard pumpManager?.state.featureFlags.historyBackfill == true else {
@@ -160,6 +166,8 @@ final class HistoryBackfillCoordinator {
             waiters.forEach { $0(outcome) }
             if rerun {
                 self.runTick()
+            } else {
+                self.pumpManager?.bluetooth.letGoWhenIdle()
             }
         }
 

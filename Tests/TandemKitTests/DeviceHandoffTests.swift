@@ -268,6 +268,51 @@ final class DeviceHandoffTests: XCTestCase {
         XCTAssertFalse(TandemPumpManager.takeControlNeedsSearch(adopting: configuration, localState: own))
     }
 
+    func testAnAdopterWithoutAHandleOfItsOwnFindsThePumpByItsNameAndKeepsItsOwnHandle() {
+        manager.state.noteHandshake(handle: "11111111-1111-1111-1111-111111111111", advertisedName: "Tandem Mobi 123")
+        var adopted = TandemPumpManagerState.adopted(manager.exportConfiguration(), localState: nil)!
+
+        XCTAssertTrue(adopted.isPump(handle: "33333333-3333-3333-3333-333333333333", advertisedName: "Tandem Mobi 123"))
+        XCTAssertFalse(adopted.isPump(handle: "33333333-3333-3333-3333-333333333333", advertisedName: "Tandem Mobi 456"))
+        XCTAssertFalse(adopted.isPump(handle: "33333333-3333-3333-3333-333333333333", advertisedName: nil))
+
+        adopted.noteHandshake(handle: "33333333-3333-3333-3333-333333333333", advertisedName: nil)
+        XCTAssertEqual(adopted.pumpState.peripheralUuid, "33333333-3333-3333-3333-333333333333")
+        XCTAssertEqual(adopted.handoff.pumpName, "Tandem Mobi 123")
+        XCTAssertFalse(adopted.isPump(handle: "44444444-4444-4444-4444-444444444444", advertisedName: "Tandem Mobi 123"),
+                       "with a handle of its own, a controller does not go by the name")
+    }
+
+    func testAnAdopterThatHasMetThePumpGoesByItsOwnHandleOnly() {
+        manager.state.noteHandshake(handle: "11111111-1111-1111-1111-111111111111", advertisedName: "Tandem Mobi 123")
+        let own: [String: Any] = ["pumpSerial": NSNumber(value: Self.pumpSerial), "peripheralUuid": "22222222-2222-2222-2222-222222222222"]
+        let adopted = TandemPumpManagerState.adopted(manager.exportConfiguration(), localState: own)!
+
+        XCTAssertTrue(adopted.isPump(handle: "22222222-2222-2222-2222-222222222222", advertisedName: nil))
+        XCTAssertFalse(adopted.isPump(handle: "33333333-3333-3333-3333-333333333333", advertisedName: "Tandem Mobi 123"))
+    }
+
+    func testAnAdopterOfAnotherPumpDoesNotUseTheHandleItHasForThisOne() {
+        manager.state.noteHandshake(handle: "11111111-1111-1111-1111-111111111111", advertisedName: "Tandem Mobi 123")
+        let otherPump: [String: Any] = ["pumpSerial": NSNumber(value: Self.pumpSerial + 1),
+                                        "peripheralUuid": "22222222-2222-2222-2222-222222222222"]
+        let adopted = TandemPumpManagerState.adopted(manager.exportConfiguration(), localState: otherPump)!
+
+        XCTAssertTrue(adopted.handoff.handleFromExporter)
+        XCTAssertTrue(adopted.isPump(handle: "33333333-3333-3333-3333-333333333333", advertisedName: "Tandem Mobi 123"))
+    }
+
+    func testTheNameTravelsButTheSearchDoesNot() {
+        manager.state.noteHandshake(handle: "11111111-1111-1111-1111-111111111111", advertisedName: "Tandem Mobi 123")
+        manager.state.handoff.handleFromExporter = true
+
+        let exported = TandemPumpManagerState(rawValue: manager.exportConfiguration().state)
+        XCTAssertEqual(exported.handoff.pumpName, "Tandem Mobi 123")
+        XCTAssertFalse(exported.handoff.handleFromExporter)
+        let restored = TandemPumpManagerState(rawValue: manager.state.rawValue)
+        XCTAssertTrue(restored.handoff.handleFromExporter, "a controller's own state keeps it across a relaunch")
+    }
+
     func testTakingBackTheBorrowersReportKeepsThisControllersKeyAndHandle() async {
         let borrower = TandemPumpManager(
             state: TandemPumpManagerState.adopted(manager.exportConfiguration(), localState: nil)!,

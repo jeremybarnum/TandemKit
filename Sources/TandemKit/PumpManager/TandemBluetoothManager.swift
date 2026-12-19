@@ -16,6 +16,7 @@ class TandemBluetoothManager: NSObject, PumpBluetoothConnection {
     // alive forever. StubPumpBluetooth already models this as weak. Read on both queues and cleared
     // by deactivate() off them, so behind connectStateLock.
     private weak var _pumpManager: TandemPumpManager?
+    private var advertisedNames: [UUID: String] = [:]
     public var pumpManager: TandemPumpManager? {
         get { connectStateLock.lock()
             defer { connectStateLock.unlock() }
@@ -259,6 +260,17 @@ class TandemBluetoothManager: NSObject, PumpBluetoothConnection {
             manager.stopScan()
             scanCompletion = nil
         }
+    }
+
+    /// The name a peripheral advertised when a scan last found it
+    func advertisedName(of peripheral: CBPeripheral) -> String? {
+        connectStateLock.lock()
+        defer { connectStateLock.unlock() }
+        return advertisedNames[peripheral.identifier]
+    }
+
+    static func advertisedName(_ advertisementData: [String: Any]?) -> String? {
+        advertisementData?[CBAdvertisementDataLocalNameKey] as? String
     }
 
     func connectedPumpNames() -> [String] {
@@ -561,12 +573,14 @@ class TandemBluetoothManager: NSObject, PumpBluetoothConnection {
             {
                 // Phone is already connected to the pump, but the app is not.
                 startConnect(peripheral, on: manager, completion: onConnect)
-            } else if let identifier = pumpManager?.state.pumpState.peripheralUuid {
+            } else if pumpManager?.state.pumpState.peripheralUuid != nil {
                 // When rediscovering, this is the only path taken: cancelPeripheralConnection is
                 // asynchronous, so the peripheral we just discarded can still be in the OS's
                 // connected list for a moment, and reusing it from there would defeat the rescan.
                 let scanStarted = startScan { result in
-                    guard result.bleIdentifier == identifier else {
+                    guard self.pumpManager?.state.isPump(handle: result.bleIdentifier,
+                                                         advertisedName: Self.advertisedName(result.advertisementData)) == true
+                    else {
                         return
                     }
                     self.logger.debug("Found pump, reconnecting! \(result.peripheral)")
@@ -767,6 +781,11 @@ extension TandemBluetoothManager: CBCentralManagerDelegate {
         advertisementData: [String: Any],
         rssi _: NSNumber
     ) {
+        if let name = Self.advertisedName(advertisementData) {
+            connectStateLock.lock()
+            advertisedNames[peripheral.identifier] = name
+            connectStateLock.unlock()
+        }
         scanCompletion?(TandemPumpScan(
             bleIdentifier: peripheral.identifier.uuidString,
             name: peripheral.name ?? "",

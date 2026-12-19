@@ -54,9 +54,15 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
     /// together at the pass's end: the running total moves as the pass reads, ahead of the pass's date.
     var countedAt: Date?
     var countedMilliunits: Int?
+    /// The name the pump advertises, by which a controller without a Bluetooth handle of its own finds it
+    var pumpName: String?
+    /// This controller holds only the exporter's Bluetooth handle, which means nothing on another device: it finds the
+    /// pump by its name until a handshake with the paired secret gives it a handle of its own
+    var handleFromExporter = false
 
     /// This controller's own relationship to the pump, which never travels
-    static let localKeys = ["controlReleased", "controlTakenAt", "takenThroughSequenceNum", "otherControllerDetectedAt", "linkPerCommand"]
+    static let localKeys = ["controlReleased", "controlTakenAt", "takenThroughSequenceNum", "otherControllerDetectedAt", "linkPerCommand",
+                            "handleFromExporter"]
 
     init() {}
 
@@ -73,6 +79,8 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
         basalTodayMilliunits = rawValue["basalTodayMilliunits"] as? Int ?? 0
         countedAt = rawValue["countedAt"] as? Date
         countedMilliunits = rawValue["countedMilliunits"] as? Int
+        pumpName = rawValue["pumpName"] as? String
+        handleFromExporter = rawValue["handleFromExporter"] as? Bool ?? false
     }
 
     public var rawValue: RawValue {
@@ -85,6 +93,8 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
         raw["basalDay"] = basalDay.map { NSNumber(value: $0) }
         raw["countedAt"] = countedAt
         raw["countedMilliunits"] = countedMilliunits
+        raw["pumpName"] = pumpName
+        raw["handleFromExporter"] = handleFromExporter
         return raw
     }
 
@@ -96,6 +106,7 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
         shared.takenThroughSequenceNum = nil
         shared.otherControllerDetectedAt = nil
         shared.linkPerCommand = false
+        shared.handleFromExporter = false
         return shared
     }
 
@@ -138,8 +149,12 @@ extension TandemPumpManagerState {
         guard configuration.managerIdentifier == TandemPumpManager.pluginIdentifier else { return nil }
         var state = TandemPumpManagerState(rawValue: configuration.state)
         guard state.pumpState.derivedSecret != nil, let serial = state.pumpState.pumpSerial else { return nil }
-        // This controller's own handle, when it has met this pump; else the exporter's
-        state.pumpState.peripheralUuid = handle(in: localState, forSerial: serial) ?? state.pumpState.peripheralUuid
+        // This controller's own handle, when it has met this pump; else the exporter's, and a search by name
+        if let own = handle(in: localState, forSerial: serial) {
+            state.pumpState.peripheralUuid = own
+        } else {
+            state.handoff.handleFromExporter = true
+        }
         state.handoff.controlReleased = false
         state.handoff.controlTakenAt = Date()
         state.handoff.otherControllerDetectedAt = nil
@@ -150,6 +165,23 @@ extension TandemPumpManagerState {
     static func handle(in localState: [String: Any]?, forSerial serial: UInt32) -> String? {
         guard let localState, (localState["pumpSerial"] as? NSNumber)?.uint32Value == serial else { return nil }
         return localState["peripheralUuid"] as? String
+    }
+
+    /// Whether a pump a scan found is this one: by this controller's handle or, holding only the exporter's, by the
+    /// pump's name. A different pump of the same name then fails the handshake with the paired secret.
+    func isPump(handle: String, advertisedName: String?) -> Bool {
+        if handle == pumpState.peripheralUuid { return true }
+        guard handoff.handleFromExporter, let name = handoff.pumpName else { return false }
+        return advertisedName == name
+    }
+
+    /// After a handshake with the paired secret: the handle is this controller's own, and the pump's name the one it
+    /// advertised, which every device hears alike. Not the connected peripheral's name: a device that has met a Mac
+    /// standing in for the pump names it after the Mac. Connected without a scan, the name is kept.
+    mutating func noteHandshake(handle: String, advertisedName: String?) {
+        pumpState.peripheralUuid = handle
+        handoff.handleFromExporter = false
+        handoff.pumpName = advertisedName ?? handoff.pumpName
     }
 }
 

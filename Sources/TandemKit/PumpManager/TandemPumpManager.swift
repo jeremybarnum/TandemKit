@@ -3100,6 +3100,7 @@ extension TandemPumpManager {
                 continue
             }
             state.bolusReportLedger.markFinalized(raw: event.raw, units: dose.deliveredUnits ?? dose.programmedUnits)
+            state.handoff.bolusBookedThrough = max(state.handoff.bolusBookedThrough ?? dose.endDate, dose.endDate)
         }
         let heldTemp = state.basalDose
         state.reportedBasal.record(events, replacePendingEvents: replacePendingEvents) { dose in

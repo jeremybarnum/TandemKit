@@ -216,6 +216,23 @@ final class DeviceHandoffTests: XCTestCase {
         XCTAssertFalse(manager.holdsLinkForBolus)
     }
 
+    func testATotalIsNotDatedBeforeTheBookedEndOfABolusItCounts() {
+        let passStart = Date()
+        let bookedEnd = passStart.addingTimeInterval(6)
+        let dose = DoseEntry(type: .bolus, startDate: passStart.addingTimeInterval(-30), endDate: bookedEnd, value: 1.05,
+                             unit: .units, deliveredUnits: 1.05)
+        manager.emitPumpEvents([NewPumpEvent(date: dose.startDate, dose: dose, raw: Data([9]), title: "bolus", type: .bolus)],
+                               replacePendingEvents: false)
+        XCTAssertEqual(manager.state.handoff.bolusBookedThrough, bookedEnd)
+
+        manager.state.handoff.throughSequenceNum = 1
+        manager.noteHistoryPass(pass(startedAt: passStart, pumpEnd: 1, readTo: 1))
+        XCTAssertEqual(manager.state.handoff.countedAt, bookedEnd)
+
+        manager.noteHistoryPass(pass(startedAt: bookedEnd.addingTimeInterval(60), pumpEnd: 1, readTo: 1))
+        XCTAssertEqual(manager.state.handoff.countedAt, bookedEnd.addingTimeInterval(60))
+    }
+
     func testABorrowerKeepsTheLinkThroughAHistoryPassAndLetsItGoOnceThePassHasEnded() {
         manager.state.handoff.linkPerCommand = true
         var keptDuringPass: String?

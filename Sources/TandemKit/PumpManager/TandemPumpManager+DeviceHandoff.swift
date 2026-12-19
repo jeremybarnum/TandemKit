@@ -54,6 +54,9 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
     /// together at the pass's end: the running total moves as the pass reads, ahead of the pass's date.
     var countedAt: Date?
     var countedMilliunits: Int?
+    /// The latest end of a bolus booked in the host's ledger. A total that counts a bolus is dated no earlier: the
+    /// ledger has the bolus ending there, the pump's own end being up to seconds earlier.
+    var bolusBookedThrough: Date?
     /// The name the pump advertises, by which a controller without a Bluetooth handle of its own finds it
     var pumpName: String?
     /// This controller holds only the exporter's Bluetooth handle, which means nothing on another device: it finds the
@@ -79,6 +82,7 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
         basalTodayMilliunits = rawValue["basalTodayMilliunits"] as? Int ?? 0
         countedAt = rawValue["countedAt"] as? Date
         countedMilliunits = rawValue["countedMilliunits"] as? Int
+        bolusBookedThrough = rawValue["bolusBookedThrough"] as? Date
         pumpName = rawValue["pumpName"] as? String
         handleFromExporter = rawValue["handleFromExporter"] as? Bool ?? false
     }
@@ -93,6 +97,7 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
         raw["basalDay"] = basalDay.map { NSNumber(value: $0) }
         raw["countedAt"] = countedAt
         raw["countedMilliunits"] = countedMilliunits
+        raw["bolusBookedThrough"] = bolusBookedThrough
         raw["pumpName"] = pumpName
         raw["handleFromExporter"] = handleFromExporter
         return raw
@@ -438,11 +443,12 @@ extension TandemPumpManager: PumpDeliveryOdometer {
     /// from its start over the span it was told, so no reading is dated while the host still holds it unfinalized.
     func noteHistoryPass(_ outcome: HistoryBackfillCoordinator.TickOutcome) {
         guard state.bolusDose == nil, state.pendingBolusFinalization == nil else { return }
+        let dated = max(outcome.startedAt, state.handoff.bolusBookedThrough ?? .distantPast)
         guard outcome.readsThroughPumpEnd, let end = outcome.pumpSequenceRange?.upperBound,
               let through = state.handoff.throughSequenceNum, through >= end,
-              state.handoff.countedAt.map({ $0 < outcome.startedAt }) ?? true
+              state.handoff.countedAt.map({ $0 < dated }) ?? true
         else { return }
-        state.handoff.countedAt = outcome.startedAt
+        state.handoff.countedAt = dated
         state.handoff.countedMilliunits = state.handoff.closedMilliunits + state.handoff.basalTodayMilliunits
     }
 

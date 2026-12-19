@@ -1551,10 +1551,6 @@
 		FADE7A0000000000000001C1 /* TandemPumpManager+PumpClockAnchors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40AA377E479916F9834104AF /* TandemPumpManager+PumpClockAnchors.swift */; };
 		FADE7A0000000000000001C2 /* RecalledPumpSerials.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CA4BF93333C14A9248E9A24 /* RecalledPumpSerials.swift */; };
 		FADE7A0000000000000001C3 /* TandemPumpManager+RecallAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = D268BAE0DD50CDBDBCDDD110 /* TandemPumpManager+RecallAlert.swift */; };
-		FADE7A0000000000000001C5 /* SwiftECC in Frameworks */ = {isa = PBXBuildFile; productRef = FADE7A0000000000000001C4 /* SwiftECC */; };
-		FADE7A0000000000000001C7 /* BigInt in Frameworks */ = {isa = PBXBuildFile; productRef = FADE7A0000000000000001C6 /* BigInt */; };
-		FADE7A0000000000000001C9 /* ASN1 in Frameworks */ = {isa = PBXBuildFile; productRef = FADE7A0000000000000001C8 /* ASN1 */; };
-		FADE7A0000000000000001CB /* Digest in Frameworks */ = {isa = PBXBuildFile; productRef = FADE7A0000000000000001CA /* Digest */; };
 		FADE7A0000000000000001CC /* LoopKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3EEECBC92EC9023C0063D7BC /* LoopKit.framework */; };
 		FADE7B000100000000000003 /* TandemKitWatchPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FADE7B000100000000000001 /* TandemKitWatchPlugin.swift */; };
 		FADE7B0D0100000000000002 /* TandemPumpManager+DeviceHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = FADE7B0D0100000000000001 /* TandemPumpManager+DeviceHandoff.swift */; };
@@ -2750,10 +2746,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				FADE7A0000000000000001C5 /* SwiftECC in Frameworks */,
-				FADE7A0000000000000001C7 /* BigInt in Frameworks */,
-				FADE7A0000000000000001C9 /* ASN1 in Frameworks */,
-				FADE7A0000000000000001CB /* Digest in Frameworks */,
 				FADE7A0000000000000001CC /* LoopKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -4458,10 +4450,6 @@
 			);
 			name = "TandemKit-watchOS";
 			packageProductDependencies = (
-				FADE7A0000000000000001C4 /* SwiftECC */,
-				FADE7A0000000000000001C6 /* BigInt */,
-				FADE7A0000000000000001C8 /* ASN1 */,
-				FADE7A0000000000000001CA /* Digest */,
 			);
 			productName = TandemKit;
 			productReference = FADE7A0000000000000001D0 /* TandemKit.framework */;
@@ -6906,26 +6894,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 1A55E0E92EC941A0006E651D /* XCRemoteSwiftPackageReference "SwiftECC" */;
 			productName = SwiftECC;
-		};
-		FADE7A0000000000000001C4 /* SwiftECC */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 1A55E0E92EC941A0006E651D /* XCRemoteSwiftPackageReference "SwiftECC" */;
-			productName = SwiftECC;
-		};
-		FADE7A0000000000000001C6 /* BigInt */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 1A55E0EA2EC9430F006E651D /* XCRemoteSwiftPackageReference "BigInt" */;
-			productName = BigInt;
-		};
-		FADE7A0000000000000001C8 /* ASN1 */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 1A55E0EB2EC94334006E651D /* XCRemoteSwiftPackageReference "ASN1" */;
-			productName = ASN1;
-		};
-		FADE7A0000000000000001CA /* Digest */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 1A55E0EC2EC9436D006E651D /* XCRemoteSwiftPackageReference "Digest" */;
-			productName = Digest;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

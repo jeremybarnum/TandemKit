@@ -317,6 +317,23 @@ final class DeviceHandoffTests: XCTestCase {
                        "with a handle of its own, a controller does not go by the name")
     }
 
+    func testABorrowedHandleIsNotKeptAsThisControllersOwn() {
+        manager.state.noteHandshake(handle: "11111111-1111-1111-1111-111111111111", advertisedName: "Tandem Mobi 123")
+        let configuration = manager.exportConfiguration()
+        let borrower = TandemPumpManager(
+            state: TandemPumpManagerState.adopted(configuration, localState: nil)!,
+            bluetooth: StubPumpBluetooth()
+        )
+
+        XCTAssertNil(borrower.localState, "the exporter's handle is not this controller's to keep")
+        XCTAssertTrue(TandemPumpManager.takeControlNeedsSearch(adopting: configuration, localState: borrower.localState),
+                      "until it has met the pump, the next adopt searches by name again")
+
+        borrower.state.noteHandshake(handle: "33333333-3333-3333-3333-333333333333", advertisedName: nil)
+        XCTAssertEqual(borrower.localState?["peripheralUuid"] as? String, "33333333-3333-3333-3333-333333333333")
+        XCTAssertFalse(TandemPumpManager.takeControlNeedsSearch(adopting: configuration, localState: borrower.localState))
+    }
+
     func testAnAdopterThatHasMetThePumpGoesByItsOwnHandleOnly() {
         manager.state.noteHandshake(handle: "11111111-1111-1111-1111-111111111111", advertisedName: "Tandem Mobi 123")
         let own: [String: Any] = ["pumpSerial": NSNumber(value: Self.pumpSerial), "peripheralUuid": "22222222-2222-2222-2222-222222222222"]

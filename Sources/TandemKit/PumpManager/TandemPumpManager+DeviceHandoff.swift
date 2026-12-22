@@ -200,8 +200,10 @@ extension TandemPumpManager: PluginConfigurationSharing {
                                   state: state.shared)
     }
 
+    /// Only a handle of this controller's own: a borrowed one, kept, would end every later adopt's search by name.
     public var localState: [String: Any]? {
-        guard let serial = state.pumpState.pumpSerial, let handle = state.pumpState.peripheralUuid else { return nil }
+        guard let serial = state.pumpState.pumpSerial, let handle = state.pumpState.peripheralUuid,
+              !state.handoff.handleFromExporter else { return nil }
         return ["pumpSerial": NSNumber(value: serial), "peripheralUuid": handle]
     }
 }

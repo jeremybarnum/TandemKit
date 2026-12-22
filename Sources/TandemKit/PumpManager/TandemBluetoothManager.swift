@@ -338,7 +338,7 @@ class TandemBluetoothManager: NSObject, PumpBluetoothConnection {
         }
 
         let response = countingResponse(peripheralManager.write(request, maxChunkSize: maxChunkSize))
-        pumpManager?.noteOwnDelivery(response)
+        pumpManager?.noteDelivery(response)
         return response
     }
 

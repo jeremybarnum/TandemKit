@@ -62,6 +62,8 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
     /// This controller holds only the exporter's Bluetooth handle, which means nothing on another device: it finds the
     /// pump by its name until a handshake with the paired secret gives it a handle of its own
     var handleFromExporter = false
+    /// When the bolus the pump was giving at its last bolus status read ends, whoever started it. Not saved: read again
+    var reportedBolusEndsAt: Date?
 
     /// This controller's own relationship to the pump, which never travels
     static let localKeys = ["controlReleased", "controlTakenAt", "takenThroughSequenceNum", "otherControllerDetectedAt", "linkPerCommand",
@@ -231,7 +233,7 @@ extension TandemPumpManager: ExclusiveDeviceControl {
 
     /// Why a borrower keeps the pump's link between commands, if it does: its own bolus, whose end the pump tells only
     /// over a live link, or a history pass under way, whose reads would each connect again and lose the pass to the
-    /// link going down between them. The lender's take-back waits the few seconds either takes.
+    /// link going down between them. The lender's take-back cannot reach the pump meanwhile.
     var linkKeptUntil: String? {
         if holdsLinkForBolus { return "this controller's bolus has ended" }
         if historyBackfillCoordinator.isPassUnderWay { return "the history pass under way has ended" }
@@ -331,15 +333,29 @@ extension TandemPumpManager: ExclusiveDeviceControl {
 
     // MARK: Reading what the pump says
 
-    /// A temp rate or bolus the pump gave this controller: from every response, in the one place they all pass.
-    func noteOwnDelivery<R>(_ response: R?) {
+    /// A temp rate or bolus the pump gave this controller, and any bolus it says it is giving: from every response.
+    func noteDelivery<R>(_ response: R?) {
         if let temp = response as? SetTempRateResponse, temp.status == 0, temp.tempRateId > 0 {
             state.handoff.remember(TandemHandoffState.tempRate(temp.tempRateId), at: now)
         } else if let permission = response as? BolusPermissionResponse, permission.isPermissionGranted {
             state.handoff.remember(TandemHandoffState.bolus(permission.bolusId), at: now)
         } else if let stop = response as? StopTempRateResponse, stop.status == 0, stop.tempRateId > 0 {
             state.handoff.remember(TandemHandoffState.stop(stop.tempRateId), at: now)
+        } else if let bolus = response as? CurrentBolusStatusResponse {
+            state.handoff.reportedBolusEndsAt = estimatedEnd(of: bolus)
         }
+    }
+
+    private func estimatedEnd(of bolus: CurrentBolusStatusResponse) -> Date? {
+        let start: Date
+        switch bolus.status {
+        case .requesting: start = now.addingTimeInterval(TandemPumpCapabilities.bolusInitiationDelay)
+        case .delivering: start = bolus.timestamp == 0 ? now : min(hostDate(forPumpDate: bolus.timestampDate), now)
+        case .alreadyDeliveredOrInvalid, nil: return nil
+        }
+        let end = start.addingTimeInterval(estimatedDuration(toBolus: Double(bolus.requestedVolume) / 1000))
+        // A pump slower than the estimate is still giving the bolus when that runs out
+        return max(end, now.addingTimeInterval(10))
     }
 
     /// A history pass's status read, which gives the pump's newest record.
@@ -465,9 +481,8 @@ extension TandemPumpManager: PumpDeliveryOdometer {
         return pass?.readsThroughPumpEnd == true
     }
 
-    /// Only this controller's own bolus.
+    /// Its own bolus counts from the pump's acceptance: a sync reads no bolus status while that runs.
     public var bolusUnderWayEndsAt: Date? {
-        guard let dose = state.bolusDose, dose.estimatedEndDate > now else { return nil }
-        return dose.estimatedEndDate
+        [state.bolusDose?.estimatedEndDate, state.handoff.reportedBolusEndsAt].compactMap { $0 }.filter { $0 > now }.max()
     }
 }

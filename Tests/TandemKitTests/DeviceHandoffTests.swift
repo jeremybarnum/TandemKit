@@ -216,6 +216,32 @@ final class DeviceHandoffTests: XCTestCase {
         XCTAssertFalse(manager.holdsLinkForBolus)
     }
 
+    private func bolusStatus(_ status: CurrentBolusStatusResponse.CurrentBolusStatus, _ units: Double, startedAt: Date) -> CurrentBolusStatusResponse {
+        CurrentBolusStatusResponse(statusId: status.rawValue, bolusId: 9, timestamp: UInt32(Dates.fromInstantToJan12008EpochSeconds(startedAt)),
+                                   requestedVolume: UInt32(units * 1000), bolusSourceId: 8, bolusTypeBitmask: 1)
+    }
+
+    func testABolusThePumpReportsIsUnderWayWhoeverStartedIt() throws {
+        XCTAssertNil(manager.bolusUnderWayEndsAt)
+        let start = Date().addingTimeInterval(-10)
+        manager.noteDelivery(bolusStatus(.delivering, 1.0, startedAt: start))
+        let end = start.addingTimeInterval(manager.estimatedDuration(toBolus: 1.0))
+        XCTAssertEqual(try XCTUnwrap(manager.bolusUnderWayEndsAt).timeIntervalSince(end), 0, accuracy: 1.5)
+
+        manager.noteDelivery(bolusStatus(.alreadyDeliveredOrInvalid, 1.0, startedAt: start))
+        XCTAssertNil(manager.bolusUnderWayEndsAt)
+    }
+
+    func testABolusThePumpIsStillGivingPastItsEstimatedEndIsUnderWay() {
+        manager.noteDelivery(bolusStatus(.delivering, 1.0, startedAt: Date().addingTimeInterval(-600)))
+        XCTAssertNotNil(manager.bolusUnderWayEndsAt)
+    }
+
+    func testABolusThePumpHasNotStartedYetIsUnderWay() {
+        manager.noteDelivery(bolusStatus(.requesting, 1.0, startedAt: Date()))
+        XCTAssertNotNil(manager.bolusUnderWayEndsAt)
+    }
+
     func testATotalIsNotDatedBeforeTheBookedEndOfABolusItCounts() {
         let passStart = Date()
         let bookedEnd = passStart.addingTimeInterval(6)
@@ -268,7 +294,7 @@ final class DeviceHandoffTests: XCTestCase {
     }
 
     func testItsOwnStopATempThatRanOutOrOneASuspendEndedIsNot() {
-        manager.noteOwnDelivery(StopTempRateResponse(status: 0, tempRateId: 5))
+        manager.noteDelivery(StopTempRateResponse(status: 0, tempRateId: 5))
         manager.storeHistoryLogs([tempEnded(1, id: 5, minutesLeft: 20), tempEnded(2, id: 6, minutesLeft: 0),
                                   tempEnded(3, id: 7, minutesLeft: 20), suspended(4)])
 

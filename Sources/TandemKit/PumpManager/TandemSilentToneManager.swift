@@ -1,4 +1,4 @@
-#if canImport(AVFoundation)
+#if os(iOS) // the phone only: the watch keeps no app alive with sound
 import AVFoundation
 
 /// A trick used to keep the app alive

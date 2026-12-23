@@ -1,4 +1,4 @@
-#if canImport(SwiftECC) && canImport(BigInt)
+#if canImport(SwiftECC) && canImport(BigInt) && !os(watchOS)
 import BigInt
 import CryptoKit
 import Foundation

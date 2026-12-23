@@ -59,6 +59,7 @@ final class TandemPumpManagerStateEqualityTests: XCTestCase {
         let later = t0.addingTimeInterval(60)
         return [
             ("onboarded", { $0.onboarded = false }),
+            ("handoff", { $0.handoff.controlReleased.toggle() }),
             ("pumpState", { $0.pumpState.pumpSerial = 1_234_567 }),
             ("isConnected", { $0.isConnected = false }),
             ("lastReconciliation", { $0.lastReconciliation = nil }),

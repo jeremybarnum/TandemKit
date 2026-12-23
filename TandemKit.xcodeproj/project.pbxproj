@@ -675,6 +675,7 @@
 		6C2E65A715FA5E69960999EA /* PairingIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1BD6B7721114EC52F77F38F /* PairingIntegrationTests.swift */; };
 		6C444DE17B41BA929E143A92 /* BasalScheduleChangeDoseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B62BAF17308B873D0536461D /* BasalScheduleChangeDoseTests.swift */; };
 		6C4B2780F81A4C163AF929F5 /* HeldHistoryLedgerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E2AFF4D1F923F9C5184B388 /* HeldHistoryLedgerTests.swift */; };
+		FADE7C000000000000000D01 /* DeviceHandoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FADE7C000000000000000D02 /* DeviceHandoffTests.swift */; };
 		6C93F35FA8A7923CD6993846 /* SetModesRequestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94118ABC5C1BC7EB0F1B6A1C /* SetModesRequestTests.swift */; };
 		6CB3CBB22E930315F29C6059 /* CurrentBolusStatusResponseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15C1EE17CD8A0EF3D83C390F /* CurrentBolusStatusResponseTests.swift */; };
 		6CEB3F0EA87F89B6900D2362 /* TempAdjustmentActivatedHistoryLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 213B8ECF3FBD37E5DE937A90 /* TempAdjustmentActivatedHistoryLog.swift */; };
@@ -1552,6 +1553,8 @@
 		FADE7A0000000000000001C3 /* TandemPumpManager+RecallAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = D268BAE0DD50CDBDBCDDD110 /* TandemPumpManager+RecallAlert.swift */; };
 		FADE7A0000000000000001CC /* LoopKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3EEECBC92EC9023C0063D7BC /* LoopKit.framework */; };
 		FADE7B000100000000000003 /* TandemKitWatchPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FADE7B000100000000000001 /* TandemKitWatchPlugin.swift */; };
+		FADE7B0D0100000000000002 /* TandemPumpManager+DeviceHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = FADE7B0D0100000000000001 /* TandemPumpManager+DeviceHandoff.swift */; };
+		FADE7B0D0100000000000003 /* TandemPumpManager+DeviceHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = FADE7B0D0100000000000001 /* TandemPumpManager+DeviceHandoff.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2260,6 +2263,7 @@
 		7DD39541E48AC90B90013EA6 /* SetSleepScheduleResponseTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SetSleepScheduleResponseTests.swift; sourceTree = "<group>"; };
 		7DE8AE9ACE20261E02FECD74 /* SetTempRateResponseHistoryLog.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SetTempRateResponseHistoryLog.swift; sourceTree = "<group>"; };
 		7E2AFF4D1F923F9C5184B388 /* HeldHistoryLedgerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HeldHistoryLedgerTests.swift; sourceTree = "<group>"; };
+		FADE7C000000000000000D02 /* DeviceHandoffTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceHandoffTests.swift; sourceTree = "<group>"; };
 		7F0EABF4A19C3496270B55E8 /* HostApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HostApp.swift; sourceTree = "<group>"; };
 		7FA249222CB98F020C43BF23 /* ExitFillTubingModeResponseTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExitFillTubingModeResponseTests.swift; sourceTree = "<group>"; };
 		7FB60DF8752502C7D8FB10E0 /* CGMStatusRequestTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CGMStatusRequestTests.swift; sourceTree = "<group>"; };
@@ -2677,6 +2681,7 @@
 		FFFA4547D228D3D5FF1E8F2E /* CgmStopSessionMsg1HistoryLog.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CgmStopSessionMsg1HistoryLog.swift; sourceTree = "<group>"; };
 		FADE7A0000000000000001D0 /* TandemKit.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = TandemKit.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		FADE7B000100000000000001 /* TandemKitWatchPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TandemKitWatchPlugin.swift"; sourceTree = "<group>"; };
+		FADE7B0D0100000000000001 /* TandemPumpManager+DeviceHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TandemPumpManager+DeviceHandoff.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2821,6 +2826,7 @@
 				1A2FA9492EC8FD0800DF080F /* PumpTelemetryScheduler.swift */,
 				3EF00DD92F0AAFB600776DCD /* TandemDoseProgressReporter.swift */,
 				1A2FA9572EC8FD0800DF080F /* TandemPumpManager.swift */,
+				FADE7B0D0100000000000001 /* TandemPumpManager+DeviceHandoff.swift */,
 				FADE7B000100000000000001 /* TandemKitWatchPlugin.swift */,
 				3EA1CA052FF0A00100A1B2C3 /* TandemPumpManager+Alerts.swift */,
 				3EA22B7B2FBF817F002EBC9F /* TandemPumpManager+StateSync.swift */,
@@ -4011,6 +4017,7 @@
 				CE7860B2705A857C3621EE1C /* MobiAppGraphicTests.swift */,
 				DE14BDF59ACE315FE7C2657D /* BolusDeliveryStartTests.swift */,
 				7E2AFF4D1F923F9C5184B388 /* HeldHistoryLedgerTests.swift */,
+				FADE7C000000000000000D02 /* DeviceHandoffTests.swift */,
 				8CEAC25E314B1C8A01DCDCD4 /* HistoryRecordPlacementTests.swift */,
 				E0E5A5BFF4273C899E782536 /* PumpClockAnchorsTests.swift */,
 				2D39FCFC9E9788C747E7E939 /* RecalledPumpSerialsTests.swift */,
@@ -4610,6 +4617,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FADE7B0D0100000000000002 /* TandemPumpManager+DeviceHandoff.swift in Sources */,
 				1A2FA95F2EC8FD0800DF080F /* PumpState.swift in Sources */,
 				3EE346172EC92751008A07F6 /* Bundle.swift in Sources */,
 				3E0F4D462F2662BC008290A3 /* TandemKitSoundSettingsView.swift in Sources */,
@@ -5578,6 +5586,7 @@
 				03C56503361D5D82BB88F4CB /* BolusDeliveryStartTests.swift in Sources */,
 				019C0549830B7CB43A44F8F2 /* ArmInitHistoryLogTests.swift in Sources */,
 				6C4B2780F81A4C163AF929F5 /* HeldHistoryLedgerTests.swift in Sources */,
+				FADE7C000000000000000D01 /* DeviceHandoffTests.swift in Sources */,
 				D73988DDA7101858DDD4B350 /* HistoryRecordPlacementTests.swift in Sources */,
 				470A4E6E6A07BD167D1734EF /* PumpClockAnchorsTests.swift in Sources */,
 				9E0843BCFFB7CA84F1B55502 /* CgmCalibrationGxHistoryLogTests.swift in Sources */,
@@ -5720,6 +5729,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FADE7B0D0100000000000003 /* TandemPumpManager+DeviceHandoff.swift in Sources */,
 				FADE7B000100000000000003 /* TandemKitWatchPlugin.swift in Sources */,
 				FADE7A000000000000000001 /* PumpState.swift in Sources */,
 				FADE7A000000000000000002 /* PumpTelemetryScheduler.swift in Sources */,

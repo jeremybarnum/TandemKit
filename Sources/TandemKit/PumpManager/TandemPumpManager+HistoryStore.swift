@@ -27,6 +27,7 @@ extension TandemPumpManager {
         } catch {
             logger.error("Failed to store \(logs.count) history logs: \(error)")
         }
+        observeHandoffHistory(logs)
 
         pruneHistoryLogStoreIfNeeded(now: now)
     }

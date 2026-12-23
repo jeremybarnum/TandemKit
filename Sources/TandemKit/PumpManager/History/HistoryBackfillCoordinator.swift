@@ -82,6 +82,12 @@ final class HistoryBackfillCoordinator {
         self.fetcher = fetcher ?? HistoryLogFetcher(pumpManager: pumpManager)
     }
 
+    var isPassUnderWay: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isRunning
+    }
+
     /// Run one backfill tick.
     ///
     /// - Parameter completion: Called once the tick finishes, or with nil if it did no work
@@ -143,6 +149,8 @@ final class HistoryBackfillCoordinator {
             completion?(outcome)
             if rerun {
                 self.runTick()
+            } else {
+                self.pumpManager?.bluetooth.letGoWhenIdle()
             }
         }
 
@@ -166,6 +174,8 @@ final class HistoryBackfillCoordinator {
                 finish(nil)
                 return
             }
+
+            self.pumpManager?.noteHistoryStatus(newest: status.lastSequenceNum, readAt: now)
 
             // A pump holding less than has been read from it had its log erased and its counter
             // restarted; drop the stale read position and the session's view of the old

@@ -257,7 +257,7 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         guard !state.handoff.controlReleased else { return }
         state.handoff.controlReleased = true
         notifyDelegateStateUpdated()
-        bluetooth.disconnect()
+        bluetooth.dropLink()
         logger.info("[release] control released; the link is dropped and not reconnected")
     }
 
@@ -431,7 +431,7 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         if detected {
             logger.warning("[other controller] the pump's history shows another app's \(foreign.joined(separator: ", ")); stopped until control is taken")
             notifyDelegateStateUpdated()
-            bluetooth.disconnect()
+            bluetooth.dropLink()
         }
     }
 }

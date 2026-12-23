@@ -114,6 +114,14 @@ final class DeviceHandoffTests: XCTestCase {
         XCTAssertNil(countedUnits())
     }
 
+    /// Tandem's apps call the disconnect message Unpair: the pairing must outlast a release
+    func testReleasingControlDropsTheLinkWithoutTellingThePump() {
+        manager.releaseControl()
+
+        XCTAssertEqual(bluetooth.dropLinkCount, 1)
+        XCTAssertEqual(bluetooth.disconnectCount, 0)
+    }
+
     func testAnAppTempThePumpGaveThisControllerIsItsOwn() {
         manager.state.handoff.ownDeliveryIds[TandemHandoffState.tempRate(4)] = Date()
         manager.storeHistoryLogs([appTemp(1, id: 4)])

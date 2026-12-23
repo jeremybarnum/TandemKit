@@ -59,7 +59,11 @@ protocol PumpBluetoothConnection: AnyObject {
     /// pick one by name out of `MessageRegistry`. Everything else uses `write`.
     func writeUntyped(_ message: any Message, expecting: any Message.Type, maxChunkSize: Int?) -> (any Message)?
 
+    /// Ends the pairing's use of the pump: tells the pump first, then drops the link.
     func disconnect()
+
+    /// Drops the link and says nothing to the pump, for a controller that will connect again with the same pairing.
+    func dropLink()
 
     /// On a borrowed pump, lets the link go once the jobs queued so far are done, unless the pump manager keeps it.
     func letGoWhenIdle()

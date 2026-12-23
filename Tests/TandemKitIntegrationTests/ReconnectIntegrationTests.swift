@@ -40,6 +40,30 @@ final class ReconnectIntegrationTests: FaketandemIntegrationTestCase {
         XCTAssertTrue(driver.delegate.errors.isEmpty, "\(driver.delegate.errors)")
     }
 
+    /// A borrower ends the link after each command and connects again with the same pairing. Tandem's apps call
+    /// `DisconnectPumpRequest` Unpair; faketandem's `-unpair-forgets-key` drops the pairing at it.
+    func testABorrowerThatLetsTheLinkGoNeverUnpairs() throws {
+        let driver = makeDriver()
+        try harness.pair(driver)
+        let logStart = try harness.client.snapshot().requestLog.lastSeq
+        driver.manager.state.handoff.linkPerCommand = true
+
+        for _ in 0 ..< 3 {
+            driver.bluetooth.letGoWhenIdle()
+            try IntegrationWait.until("the pump to see the link go", timeout: 10) {
+                try !harness.client.snapshot().connection.connected
+            }
+            XCTAssertNotNil(try harness.sync(driver), "the pairing must serve the next command")
+        }
+
+        XCTAssertFalse(try harness.requestsSeen(since: logStart).contains { $0.message == "DisconnectPumpRequest" })
+        XCTAssertEqual(
+            Set(try authOpcodes(since: logStart)),
+            [Int(Jpake3SessionKeyRequest.props.opCode), Int(Jpake4KeyConfirmationRequest.props.opCode)]
+        )
+        driver.manager.state.handoff.linkPerCommand = false
+    }
+
     /// The pump goes out of range long enough for the reconnect to fail, then comes back. Nothing
     /// tells the driver, and the host's sync is throttled, so the driver has to keep trying itself
     /// (jwoglom/tandemkit-stress#4).

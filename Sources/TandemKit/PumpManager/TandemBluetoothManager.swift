@@ -384,7 +384,7 @@ class TandemBluetoothManager: NSObject, PumpBluetoothConnection {
                 return
             }
             self.logger.info("Commands done; the link is let go, so the controller that lent the pump can reach it")
-            self.disconnect()
+            self.dropLink()
             // Until CoreBluetooth reports the disconnect, which ends the session: the peripheral reads disconnecting
             // before then, and the late report cancels a connect a job started meanwhile.
             let deadline = Date().addingTimeInterval(3)
@@ -691,7 +691,12 @@ class TandemBluetoothManager: NSObject, PumpBluetoothConnection {
         if let peripheralManager, peripheralManager.isSessionEstablished {
             _ = peripheralManager.write(DisconnectPumpRequest())
         }
+        dropLink()
+    }
 
+    /// Without `DisconnectPumpRequest`: Tandem's own apps call that message Unpair, and what a Mobi forgets at it is
+    /// not known.
+    func dropLink() {
         if let manager {
             if manager.isScanning {
                 manager.stopScan()

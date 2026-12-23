@@ -89,6 +89,39 @@ final class BasalHistoryConformanceTests: ConformanceTestCase {
         ]
     }
 
+    // MARK: - The delivered total
+
+    /// Read at uneven moments of the cycle, the total grows by the rate times the time between the reads, though the
+    /// pump writes `DailyBasal` only every other cycle.
+    func testTheDeliveredTotalGrowsWithTimeAtAHighBasalRate() throws {
+        let rate = 3.0
+        let driver = try stageDriver(schedule: [RepeatingScheduleValue(startTime: 0, value: rate)])
+        try harness.client.setState(["basal_rate": rate])
+        let start = clock.now
+        // The count begins at the newest record of the first read, and is known from the next cycle on
+        try advance(to: start.addingTimeInterval(.minutes(2)))
+        _ = try sync()
+        try waitForBackfill(driver)
+        var first: (units: Double, at: Date)?
+        var last: (units: Double, at: Date)?
+        for minutes in [12.0, 17.5, 21, 29.5, 32, 37] {
+            try advance(to: start.addingTimeInterval(.minutes(minutes)))
+            _ = try sync()
+            try waitForBackfill(driver)
+            try IntegrationWait.until("a total dated by this read", timeout: 60) {
+                driver.manager.deliveredUnits.map { $0.at > last?.at ?? start } == true
+            }
+            let total = try XCTUnwrap(driver.manager.deliveredUnits)
+            if let last {
+                XCTAssertEqual(total.units - last.units, rate * total.at.timeIntervalSince(last.at) / 3600, accuracy: 0.02, "at \(minutes) min")
+            }
+            first = first ?? total
+            last = total
+        }
+        let (begin, end) = try (XCTUnwrap(first), XCTUnwrap(last))
+        XCTAssertEqual(end.units - begin.units, rate * end.at.timeIntervalSince(begin.at) / 3600, accuracy: 0.02)
+    }
+
     private func advance(to date: Date) throws {
         let seconds = date.timeIntervalSince(clock.now)
         try clock.advanceBoth(seconds: seconds, ticks: max(1, Int(seconds / 60)))

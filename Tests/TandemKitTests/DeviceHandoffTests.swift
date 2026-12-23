@@ -17,6 +17,8 @@ final class DeviceHandoffTests: XCTestCase {
         state.pumpState.derivedSecret = Data(repeating: 0x5A, count: 32)
         state.pumpState.peripheralUuid = "11111111-1111-1111-1111-111111111111"
         state.handoff.throughSequenceNum = 0
+        state.handoff.countedAt = Date(timeIntervalSince1970: 0)
+        state.handoff.countedMilliunits = 0
         manager = TandemPumpManager(state: state, bluetooth: bluetooth)
     }
 
@@ -24,6 +26,16 @@ final class DeviceHandoffTests: XCTestCase {
         manager = nil
         bluetooth = nil
         super.tearDown()
+    }
+
+    private func dailyBasal(_ seq: UInt32, _ units: Float, day: UInt32 = DeviceHandoffTests.day) -> HistoryLog {
+        DailyBasalHistoryLog(pumpTimeSec: day + 3600 + seq, sequenceNum: seq, dailyTotalBasal: units, lastBasalRate: 0.85,
+                             iob: 0, finalEventForDay: false, batteryChargeRaw: 80, lipoMv: 4000)
+    }
+
+    private func bolus(_ seq: UInt32, id: Int, _ units: Float) -> HistoryLog {
+        BolusCompletedHistoryLog(pumpTimeSec: Self.day + 3600 + seq, sequenceNum: seq, completionStatusId: 3, bolusId: id,
+                                 iob: 0, insulinDelivered: units, insulinRequested: units)
     }
 
     private func appTemp(_ seq: UInt32, id: Int) -> HistoryLog {
@@ -38,6 +50,68 @@ final class DeviceHandoffTests: XCTestCase {
     private func suspended(_ seq: UInt32) -> HistoryLog {
         PumpingSuspendedHistoryLog(pumpTimeSec: Self.day + 3600 + seq, sequenceNum: seq, preSuspendState: 106, insulinAmount: 100,
                                    reasonId: 0, rpaTimeout: 15)
+    }
+
+    /// The total as a history pass that read the pump's log to its end dates it.
+    private func countedUnits() -> Double? {
+        let through = manager.state.handoff.throughSequenceNum ?? 0
+        manager.noteHistoryPass(pass(startedAt: Date(), pumpEnd: through, readTo: through))
+        return manager.deliveredUnits?.units
+    }
+
+    func testHistoryStreamedNewestFirstIsCountedInFull() {
+        manager.storeHistoryLogs([dailyBasal(3, 0.2)])
+        manager.storeHistoryLogs([bolus(2, id: 7, 0.5)])
+        manager.storeHistoryLogs([dailyBasal(1, 0.1)])
+
+        XCTAssertEqual(countedUnits() ?? 0, 0.7, accuracy: 0.0001)
+        XCTAssertEqual(manager.state.handoff.throughSequenceNum, 3)
+    }
+
+    private func pass(startedAt: Date, pumpEnd: UInt32, readTo: UInt32) -> HistoryBackfillCoordinator.TickOutcome {
+        HistoryBackfillCoordinator.TickOutcome(
+            bookkeeping: HistoryBackfillState(firstSeenPumpSerial: Self.pumpSerial, now: startedAt), rangesRead: [],
+            sessionCovered: 1 ... readTo, isDeepBackfillComplete: true, emitFloor: .distantPast, startedAt: startedAt,
+            pumpSequenceRange: 1 ... pumpEnd
+        )
+    }
+
+    func testTheTotalIsDatedByTheLastPassThatReadThePumpsLogToItsEnd() {
+        manager.storeHistoryLogs([dailyBasal(1, 0.1), dailyBasal(2, 0.2)])
+        let read = Date(timeIntervalSince1970: 1_000)
+
+        manager.noteHistoryPass(pass(startedAt: read, pumpEnd: 3, readTo: 3))
+        XCTAssertEqual(manager.deliveredUnits?.at, Date(timeIntervalSince1970: 0), "record 3 is not counted yet")
+
+        manager.noteHistoryPass(pass(startedAt: read, pumpEnd: 2, readTo: 2))
+        XCTAssertEqual(manager.deliveredUnits?.at, read)
+    }
+
+    func testARecordReadDuringAPassIsNotInTheTotalUntilThePassDatesIt() {
+        manager.storeHistoryLogs([dailyBasal(1, 0.1)])
+        let first = Date(timeIntervalSince1970: 1_000)
+        manager.noteHistoryPass(pass(startedAt: first, pumpEnd: 1, readTo: 1))
+
+        manager.storeHistoryLogs([bolus(2, id: 7, 0.5)])
+        XCTAssertEqual(manager.deliveredUnits?.units ?? 0, 0.1, accuracy: 0.0001)
+        XCTAssertEqual(manager.deliveredUnits?.at, first)
+
+        let second = Date(timeIntervalSince1970: 2_000)
+        manager.noteHistoryPass(pass(startedAt: second, pumpEnd: 2, readTo: 2))
+        XCTAssertEqual(manager.deliveredUnits?.units ?? 0, 0.6, accuracy: 0.0001)
+        XCTAssertEqual(manager.deliveredUnits?.at, second)
+    }
+
+    func testANewDayKeepsTheDayBeforesBasal() {
+        manager.storeHistoryLogs([dailyBasal(1, 1.5), dailyBasal(2, 0.1, day: Self.day + 86400)])
+
+        XCTAssertEqual(countedUnits() ?? 0, 1.6, accuracy: 0.0001)
+    }
+
+    func testTheTotalIsUnknownUntilADailyBasalRecordIsRead() {
+        manager.storeHistoryLogs([bolus(1, id: 7, 0.5)])
+
+        XCTAssertNil(countedUnits())
     }
 
     func testAnAppTempThePumpGaveThisControllerIsItsOwn() {
@@ -58,6 +132,80 @@ final class DeviceHandoffTests: XCTestCase {
         XCTAssertNil(manager.otherControllerDetectedAt)
     }
 
+    private func passThrough(_ seq: UInt32, at date: Date) -> HistoryBackfillCoordinator.TickOutcome {
+        HistoryBackfillCoordinator.TickOutcome(
+            bookkeeping: HistoryBackfillState(pumpSerial: Self.pumpSerial, watermark: seq),
+            rangesRead: [1 ... seq],
+            sessionCovered: 1 ... seq,
+            isDeepBackfillComplete: true,
+            emitFloor: .distantPast,
+            startedAt: date,
+            pumpSequenceRange: 1 ... seq
+        )
+    }
+
+    /// The batches the host had been given when a sync waiting on this pass completed, beyond those before it.
+    private func batchesWhenTheSyncCompletes() -> Int {
+        manager.state.featureFlags[.historyBackfill] = true
+        let delegate = MockPumpManagerDelegate()
+        manager.pumpManagerDelegate = delegate
+        manager.waitForDelegateCalls()
+        let before = delegate.pumpEventBatches.count
+        manager.storeHistoryLogs([dailyBasal(1, 2.0)])
+        let outcome = passThrough(1, at: Date())
+        manager.noteHistoryPass(outcome)
+        let completed = expectation(description: "the sync completes")
+        var batches = 0
+        manager.afterHistoryIsReported {
+            batches = delegate.pumpEventBatches.count - before
+            completed.fulfill()
+        }
+        manager.reportHistoryDoses(after: outcome, now: outcome.startedAt)
+        wait(for: [completed], timeout: 5)
+        return batches
+    }
+
+    func testAfterATakeAPassThatDatesTheTotalReachesTheHostBeforeTheSyncCompletes() {
+        manager.state.handoff.controlTakenAt = Date()
+
+        XCTAssertEqual(batchesWhenTheSyncCompletes(), 1)
+    }
+
+    func testATotalDatedByAPassWhoseReportCannotConnectStillReachesTheHost() {
+        manager.state.handoff.controlTakenAt = Date()
+        manager.state.featureFlags[.historyBackfill] = true
+        let delegate = MockPumpManagerDelegate()
+        manager.pumpManagerDelegate = delegate
+        manager.waitForDelegateCalls()
+        let before = delegate.pumpEventBatches.count
+        manager.storeHistoryLogs([dailyBasal(1, 2.0)])
+        let outcome = passThrough(1, at: Date())
+        manager.noteHistoryPass(outcome)
+        bluetooth.connectError = PumpCommError.pumpNotConnected
+
+        manager.reportHistoryDoses(after: outcome, now: outcome.startedAt)
+        manager.waitForDelegateCalls()
+
+        XCTAssertEqual(delegate.pumpEventBatches.count, before + 1)
+    }
+
+    func testAPumpNeverHandedOffSendsNoBatchForItsTotal() {
+        XCTAssertEqual(batchesWhenTheSyncCompletes(), 0)
+    }
+
+    func testNoTotalIsDatedWhileThisControllersBolusIsUnfinalized() {
+        manager.storeHistoryLogs([dailyBasal(1, 2.0)])
+        manager.state.bolusDose = UnfinalizedDose(units: 1.0, duration: 60, activationType: .manualNoRecommendation, insulinType: nil,
+                                                  bolusId: 9, now: Date())
+        manager.noteHistoryPass(passThrough(1, at: Date()))
+        XCTAssertEqual(manager.deliveredUnits?.at, Date(timeIntervalSince1970: 0))
+
+        manager.state.bolusDose = nil
+        let after = Date()
+        manager.noteHistoryPass(passThrough(1, at: after))
+        XCTAssertEqual(manager.deliveredUnits?.at, after)
+    }
+
     func testABorrowerHoldsTheLinkThroughItsBolusUntilAMinutePastItsEnd() {
         XCTAssertFalse(manager.holdsLinkForBolus)
         manager.state.bolusDose = UnfinalizedDose(units: 1.0, duration: 60, activationType: .manualNoRecommendation, insulinType: nil,
@@ -66,6 +214,49 @@ final class DeviceHandoffTests: XCTestCase {
         manager.state.bolusDose = UnfinalizedDose(units: 1.0, duration: 60, activationType: .manualNoRecommendation, insulinType: nil,
                                                   bolusId: 9, now: Date().addingTimeInterval(-600))
         XCTAssertFalse(manager.holdsLinkForBolus)
+    }
+
+    private func bolusStatus(_ status: CurrentBolusStatusResponse.CurrentBolusStatus, _ units: Double, startedAt: Date) -> CurrentBolusStatusResponse {
+        CurrentBolusStatusResponse(statusId: status.rawValue, bolusId: 9, timestamp: UInt32(Dates.fromInstantToJan12008EpochSeconds(startedAt)),
+                                   requestedVolume: UInt32(units * 1000), bolusSourceId: 8, bolusTypeBitmask: 1)
+    }
+
+    func testABolusThePumpReportsIsUnderWayWhoeverStartedIt() throws {
+        XCTAssertNil(manager.bolusUnderWayEndsAt)
+        let start = Date().addingTimeInterval(-10)
+        manager.noteDelivery(bolusStatus(.delivering, 1.0, startedAt: start))
+        let end = start.addingTimeInterval(manager.estimatedDuration(toBolus: 1.0))
+        XCTAssertEqual(try XCTUnwrap(manager.bolusUnderWayEndsAt).timeIntervalSince(end), 0, accuracy: 1.5)
+
+        manager.noteDelivery(bolusStatus(.alreadyDeliveredOrInvalid, 1.0, startedAt: start))
+        XCTAssertNil(manager.bolusUnderWayEndsAt)
+    }
+
+    func testABolusThePumpIsStillGivingPastItsEstimatedEndIsUnderWay() {
+        manager.noteDelivery(bolusStatus(.delivering, 1.0, startedAt: Date().addingTimeInterval(-600)))
+        XCTAssertNotNil(manager.bolusUnderWayEndsAt)
+    }
+
+    func testABolusThePumpHasNotStartedYetIsUnderWay() {
+        manager.noteDelivery(bolusStatus(.requesting, 1.0, startedAt: Date()))
+        XCTAssertNotNil(manager.bolusUnderWayEndsAt)
+    }
+
+    func testATotalIsNotDatedBeforeTheBookedEndOfABolusItCounts() {
+        let passStart = Date()
+        let bookedEnd = passStart.addingTimeInterval(6)
+        let dose = DoseEntry(type: .bolus, startDate: passStart.addingTimeInterval(-30), endDate: bookedEnd, value: 1.05,
+                             unit: .units, deliveredUnits: 1.05)
+        manager.emitPumpEvents([NewPumpEvent(date: dose.startDate, dose: dose, raw: Data([9]), title: "bolus", type: .bolus)],
+                               replacePendingEvents: false)
+        XCTAssertEqual(manager.state.handoff.bolusBookedThrough, bookedEnd)
+
+        manager.state.handoff.throughSequenceNum = 1
+        manager.noteHistoryPass(pass(startedAt: passStart, pumpEnd: 1, readTo: 1))
+        XCTAssertEqual(manager.state.handoff.countedAt, bookedEnd)
+
+        manager.noteHistoryPass(pass(startedAt: bookedEnd.addingTimeInterval(60), pumpEnd: 1, readTo: 1))
+        XCTAssertEqual(manager.state.handoff.countedAt, bookedEnd.addingTimeInterval(60))
     }
 
     func testABorrowerKeepsTheLinkThroughAHistoryPassAndLetsItGoOnceThePassHasEnded() {
@@ -206,18 +397,20 @@ final class DeviceHandoffTests: XCTestCase {
         )
         borrower.state.pumpState.peripheralUuid = "22222222-2222-2222-2222-222222222222"
         borrower.noteHistoryStatus(newest: 0, readAt: Date())
-        borrower.storeHistoryLogs([appTemp(1, id: 9)])
+        borrower.storeHistoryLogs([appTemp(1, id: 9), dailyBasal(2, 0.3)])
         XCTAssertNotNil(borrower.otherControllerDetectedAt, "the borrower was not given temp 9 either")
         borrower.state.handoff.otherControllerDetectedAt = nil
         borrower.state.handoff.ownDeliveryIds[TandemHandoffState.tempRate(9)] = Date()
+        borrower.noteHistoryPass(pass(startedAt: Date(), pumpEnd: 2, readTo: 2))
 
         manager.releaseControl()
         await manager.syncDeviceState(from: borrower.exportStateReport())
 
         XCTAssertTrue(manager.isControlReleased)
-        XCTAssertEqual(manager.state.handoff.throughSequenceNum, 1)
+        XCTAssertEqual(manager.state.handoff.throughSequenceNum, 2)
         XCTAssertNotNil(manager.state.handoff.ownDeliveryIds[TandemHandoffState.tempRate(9)])
         XCTAssertNotNil(manager.state.pumpState.derivedSecret)
         XCTAssertEqual(manager.state.pumpState.peripheralUuid, "11111111-1111-1111-1111-111111111111")
+        XCTAssertEqual(manager.deliveredUnits?.units ?? 0, 0.3, accuracy: 0.0001)
     }
 }

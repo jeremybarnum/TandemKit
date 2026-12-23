@@ -2,14 +2,17 @@
 //  TandemPumpManager+DeviceHandoff.swift
 //  TandemKit
 //
-//  Sharing the pump with another controller: export, adopt, release, take, report, and telling that another
-//  controller used the pump.
+//  Sharing the pump with another controller: export, adopt, release, take, report, the delivered total both
+//  controllers audit against, and telling that another controller used the pump.
 //
 //  A Mobi takes one app at a time and lets in whoever holds the secret pairing derived: the export carries it, so the
 //  adopter connects without pairing again. The host keeps one controller at a time (one releases before the other
 //  takes). The state travels whole, ledgers and history cursor included, so a controller taking the pump back books
 //  nothing the other booked: that history is behind the cursor, and its doses are in the ledgers as reported. A bolus
 //  under way stays with the controller that started it.
+//
+//  The pump keeps no running total. The delivered total is built from its history: each day's basal from its
+//  DailyBasal records, written each 5-minute basal cycle, and each bolus's delivered amount from BolusCompleted.
 //
 //  Another controller: the pump records each temp rate an app sets (SetTempRateResponse, with the temp's id) and each
 //  bolus an app starts (the BolusPermissionChange grant, with the bolus id and its source). A controller remembers the
@@ -39,13 +42,28 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
     /// The temp-rate and bolus ids the pump gave this controller or the one it shared with ("t12", "b7"), the temp
     /// rates either stopped ("x12"), and when
     var ownDeliveryIds: [String: Date] = [:]
-    /// The last history record looked at, by sequence number
+    /// The last history record counted, by sequence number
     var throughSequenceNum: UInt32?
+    /// The delivered total, in milliunits: what was counted before `basalDay` (a day on the pump's clock), that day's
+    /// basal so far, and when the history was last read
+    var closedMilliunits = 0
+    var basalDay: UInt32?
+    var basalTodayMilliunits = 0
+    /// When the pump's log stood at the last record counted, by a history pass that read it to its end, and the total
+    /// then. The total moves in 5-minute basal cycles, so it is right at this time to within one cycle's basal. Taken
+    /// together at the pass's end: the running total moves as the pass reads, ahead of the pass's date.
+    var countedAt: Date?
+    var countedMilliunits: Int?
+    /// The latest end of a bolus booked in the host's ledger. A total that counts a bolus is dated no earlier: the
+    /// ledger has the bolus ending there, the pump's own end being up to seconds earlier.
+    var bolusBookedThrough: Date?
     /// The name the pump advertises, by which a controller without a Bluetooth handle of its own finds it
     var pumpName: String?
     /// This controller holds only the exporter's Bluetooth handle, which means nothing on another device: it finds the
     /// pump by its name until a handshake with the paired secret gives it a handle of its own
     var handleFromExporter = false
+    /// When the bolus the pump was giving at its last bolus status read ends, whoever started it. Not saved: read again
+    var reportedBolusEndsAt: Date?
 
     /// This controller's own relationship to the pump, which never travels
     static let localKeys = ["controlReleased", "controlTakenAt", "takenThroughSequenceNum", "otherControllerDetectedAt", "linkPerCommand",
@@ -61,22 +79,33 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
         linkPerCommand = rawValue["linkPerCommand"] as? Bool ?? false
         ownDeliveryIds = rawValue["ownDeliveryIds"] as? [String: Date] ?? [:]
         throughSequenceNum = (rawValue["throughSequenceNum"] as? NSNumber)?.uint32Value
+        closedMilliunits = rawValue["closedMilliunits"] as? Int ?? 0
+        basalDay = (rawValue["basalDay"] as? NSNumber)?.uint32Value
+        basalTodayMilliunits = rawValue["basalTodayMilliunits"] as? Int ?? 0
+        countedAt = rawValue["countedAt"] as? Date
+        countedMilliunits = rawValue["countedMilliunits"] as? Int
+        bolusBookedThrough = rawValue["bolusBookedThrough"] as? Date
         pumpName = rawValue["pumpName"] as? String
         handleFromExporter = rawValue["handleFromExporter"] as? Bool ?? false
     }
 
     public var rawValue: RawValue {
-        var raw: RawValue = ["controlReleased": controlReleased, "linkPerCommand": linkPerCommand, "ownDeliveryIds": ownDeliveryIds]
+        var raw: RawValue = ["controlReleased": controlReleased, "linkPerCommand": linkPerCommand, "ownDeliveryIds": ownDeliveryIds,
+                             "closedMilliunits": closedMilliunits, "basalTodayMilliunits": basalTodayMilliunits]
         raw["controlTakenAt"] = controlTakenAt
         raw["takenThroughSequenceNum"] = takenThroughSequenceNum.map { NSNumber(value: $0) }
         raw["otherControllerDetectedAt"] = otherControllerDetectedAt
         raw["throughSequenceNum"] = throughSequenceNum.map { NSNumber(value: $0) }
+        raw["basalDay"] = basalDay.map { NSNumber(value: $0) }
+        raw["countedAt"] = countedAt
+        raw["countedMilliunits"] = countedMilliunits
+        raw["bolusBookedThrough"] = bolusBookedThrough
         raw["pumpName"] = pumpName
         raw["handleFromExporter"] = handleFromExporter
         return raw
     }
 
-    /// The handoff facts for another controller: the ids and cursor, none of this controller's relationship
+    /// The handoff facts for another controller: the ids, cursor and total, none of this controller's relationship
     var shared: TandemHandoffState {
         var shared = self
         shared.controlReleased = false
@@ -304,7 +333,7 @@ extension TandemPumpManager: ExclusiveDeviceControl {
 
     // MARK: Reading what the pump says
 
-    /// A temp rate or bolus the pump gave this controller: from every response.
+    /// A temp rate or bolus the pump gave this controller, and any bolus it says it is giving: from every response.
     func noteDelivery<R>(_ response: R?) {
         if let temp = response as? SetTempRateResponse, temp.status == 0, temp.tempRateId > 0 {
             state.handoff.remember(TandemHandoffState.tempRate(temp.tempRateId), at: now)
@@ -312,7 +341,21 @@ extension TandemPumpManager: ExclusiveDeviceControl {
             state.handoff.remember(TandemHandoffState.bolus(permission.bolusId), at: now)
         } else if let stop = response as? StopTempRateResponse, stop.status == 0, stop.tempRateId > 0 {
             state.handoff.remember(TandemHandoffState.stop(stop.tempRateId), at: now)
+        } else if let bolus = response as? CurrentBolusStatusResponse {
+            state.handoff.reportedBolusEndsAt = estimatedEnd(of: bolus)
         }
+    }
+
+    private func estimatedEnd(of bolus: CurrentBolusStatusResponse) -> Date? {
+        let start: Date
+        switch bolus.status {
+        case .requesting: start = now.addingTimeInterval(TandemPumpCapabilities.bolusInitiationDelay)
+        case .delivering: start = bolus.timestamp == 0 ? now : min(hostDate(forPumpDate: bolus.timestampDate), now)
+        case .alreadyDeliveredOrInvalid, nil: return nil
+        }
+        let end = start.addingTimeInterval(estimatedDuration(toBolus: Double(bolus.requestedVolume) / 1000))
+        // A pump slower than the estimate is still giving the bolus when that runs out
+        return max(end, now.addingTimeInterval(10))
     }
 
     /// A history pass's status read, which gives the pump's newest record.
@@ -321,7 +364,7 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         state.handoff.takenThroughSequenceNum = newest
     }
 
-    /// Every history record read lands here; they are looked at once each from the session's store, in sequence and
+    /// Every history record read lands here; they are counted once each from the session's store, in sequence and
     /// only as far as the store has them without a gap: the pump streams a read newest first, one record at a time.
     func observeHandoffHistory(_ logs: [HistoryLog]) {
         guard !logs.isEmpty, let serial = historyLogStoreSerial?.rawValue else { return }
@@ -338,7 +381,7 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         }
         guard let last = fresh.last else { return }
 
-        // Nothing is judged before the first look, nor from before this controller's take
+        // Nothing is judged before the first count, nor from before this controller's take
         let judges = { (sequenceNum: UInt32) -> Bool in
             guard through != nil else { return false }
             guard handoff.controlTakenAt != nil else { return true }
@@ -349,6 +392,16 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         var foreign: [String] = []
         for log in fresh {
             switch log {
+            case let daily as DailyBasalHistoryLog:
+                let day = daily.pumpTimeSec / 86400
+                if let current = handoff.basalDay, day < current { break }
+                if let current = handoff.basalDay, day > current {
+                    handoff.closedMilliunits += handoff.basalTodayMilliunits
+                }
+                handoff.basalDay = day
+                handoff.basalTodayMilliunits = TandemPumpCapabilities.milliunits(Double(daily.dailyTotalBasal))
+            case let completed as BolusCompletedHistoryLog:
+                handoff.closedMilliunits += TandemPumpCapabilities.milliunits(Double(completed.insulinDelivered))
             case let temp as SetTempRateResponseHistoryLog where judges(temp.sequenceNum):
                 let id = TandemHandoffState.tempRate(temp.tempRateId)
                 if temp.status == 0, temp.tempRateId > 0, handoff.ownDeliveryIds[id] == nil { foreign.append("temp \(temp.tempRateId)") }
@@ -374,10 +427,62 @@ extension TandemPumpManager: ExclusiveDeviceControl {
             handoff.otherControllerDetectedAt = now
         }
         state.handoff = handoff
+        logger.info("[odometer] history through \(last.sequenceNum): \(Double(handoff.closedMilliunits + handoff.basalTodayMilliunits) / 1000) U\(handoff.basalDay == nil ? " (no daily basal record yet)" : "")")
         if detected {
             logger.warning("[other controller] the pump's history shows another app's \(foreign.joined(separator: ", ")); stopped until control is taken")
             notifyDelegateStateUpdated()
             bluetooth.disconnect()
         }
+    }
+}
+
+// MARK: - Delivered-total odometer
+
+extension TandemPumpManager: PumpDeliveryOdometer {
+    /// The basal of the days counted and today's so far, and every bolus delivered since the count began; as of the
+    /// last history read. Unknown until the pump's history has been read once.
+    public var deliveredUnits: (units: Double, at: Date)? {
+        let handoff = state.handoff
+        guard let at = handoff.countedAt, let milliunits = handoff.countedMilliunits, handoff.basalDay != nil else { return nil }
+        return (Double(milliunits) / 1000, at)
+    }
+
+    /// The pump's history counts in thousandths; a hundredth is within its rounding
+    public var deliveryPulseUnits: Double { 0.01 }
+
+    /// A controller that has taken the pump in a hand-off: its host checks the delivered total at each batch, and
+    /// the total is dated by the history pass, which runs after the sync's own batch. So its syncs complete only once
+    /// a pass that moved the total has sent a batch and the host has taken it.
+    var awaitsHistoryTotal: Bool {
+        state.handoff.controlTakenAt != nil
+    }
+
+    /// The pump counts a bolus whole at its BolusCompleted record, while the host counts this controller's own bolus
+    /// from its start over the span it was told, so no reading is dated while the host still holds it unfinalized.
+    func noteHistoryPass(_ outcome: HistoryBackfillCoordinator.TickOutcome) {
+        guard state.bolusDose == nil, state.pendingBolusFinalization == nil else { return }
+        let dated = max(outcome.startedAt, state.handoff.bolusBookedThrough ?? .distantPast)
+        guard outcome.readsThroughPumpEnd, let end = outcome.pumpSequenceRange?.upperBound,
+              let through = state.handoff.throughSequenceNum, through >= end,
+              state.handoff.countedAt.map({ $0 < dated }) ?? true
+        else { return }
+        state.handoff.countedAt = dated
+        state.handoff.countedMilliunits = state.handoff.closedMilliunits + state.handoff.basalTodayMilliunits
+    }
+
+    public func refreshDeliveredUnits() async -> Bool {
+        let synced = await withCheckedContinuation { done in
+            syncPumpData { lastSync in done.resume(returning: lastSync != nil) }
+        }
+        guard synced else { return false }
+        let pass = await withCheckedContinuation { done in
+            historyBackfillCoordinator.afterPass { done.resume(returning: $0) }
+        }
+        return pass?.readsThroughPumpEnd == true
+    }
+
+    /// Its own bolus counts from the pump's acceptance: a sync reads no bolus status while that runs.
+    public var bolusUnderWayEndsAt: Date? {
+        [state.bolusDose?.estimatedEndDate, state.handoff.reportedBolusEndsAt].compactMap { $0 }.filter { $0 > now }.max()
     }
 }

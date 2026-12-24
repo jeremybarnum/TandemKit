@@ -502,6 +502,34 @@ final class BasalHistoryConformanceTests: ConformanceTestCase {
         XCTAssertNoThrow(try trio.basalSegments(clock: clock.now), "Trio's IOB runs")
     }
 
+    /// A stop and a bolus permission whose answers were lost, read back in the pump's history: they are this
+    /// controller's own, by the time value they were signed with, and it goes on running the pump. Another app's
+    /// temp is still another app's.
+    func testH5_aCommandWhoseAnswerWasLostIsNotAnotherApps() throws {
+        let driver = try stageDriver()
+        try clock.advanceBoth(seconds: .minutes(1), ticks: 1)
+        XCTAssertNil(try enactTempBasal(unitsPerHour: 1.5, duration: .minutes(30)))
+        try clock.advanceBoth(seconds: .minutes(1), ticks: 1)
+        for (request, command) in [
+            ("StopTempRateRequest", { try self.enactTempBasal(unitsPerHour: 0, duration: 0, timeout: 90) }),
+            ("BolusPermissionRequest", { try self.enactBolus(units: 0.5, timeout: 90) })
+        ] as [(String, () throws -> PumpManagerError?)] {
+            try harness.client.armFault(FaketandemFaultSpec(.disconnect, message: request))
+            XCTAssertNotNil(try command(), "\(request) got no answer")
+            try clock.advanceBoth(seconds: .minutes(5), ticks: 5)
+            _ = try sync()
+            try waitForBackfill(driver)
+            XCTAssertNil(driver.manager.otherControllerDetectedAt, "\(request) was this controller's own")
+        }
+
+        driver.manager.state.handoff.ownDeliveryIds = [:]
+        XCTAssertNil(try enactTempBasal(unitsPerHour: 1.2, duration: .minutes(30)))
+        driver.manager.state.handoff.ownDeliveryIds = [:]
+        try clock.advanceBoth(seconds: .minutes(5), ticks: 5)
+        _ = try? sync()
+        XCTAssertNotNil(driver.manager.otherControllerDetectedAt, "a temp this controller has no record of")
+    }
+
     // MARK: - H6
 
     /// App temps, a cancel, and a temp replaced within one cycle: the host counts each change from

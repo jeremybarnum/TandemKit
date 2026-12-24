@@ -385,6 +385,64 @@ final class DeviceHandoffTests: XCTestCase {
         XCTAssertNil(manager.otherControllerDetectedAt)
     }
 
+    // The pump's records of a request carry the time value it was signed with (pumpX2 #142, #145)
+
+    private func requested(_ seq: UInt32, _ opCode: UInt8, signedWith: UInt32) -> HistoryLog {
+        ControlRequestHistoryLog(pumpTimeSec: Self.day + 3600 + seq, sequenceNum: seq, requestTimestamp: signedWith, requestOpCode: Int(opCode))
+    }
+
+    private func appBolusGrant(_ seq: UInt32, id: Int) -> HistoryLog {
+        BolusPermissionChangeHistoryLog(pumpTimeSec: Self.day + 3600 + seq, sequenceNum: seq, bolusId: id, unknownU8At12: 1,
+                                        unknownU8At13: 0, changeReasonId: 0)
+    }
+
+    private func bolusRequested(_ seq: UInt32, signedWith: UInt32) -> HistoryLog {
+        BolusPermissionRequestHistoryLog(pumpTimeSec: Self.day + 3600 + seq, sequenceNum: seq, requestTimestamp: signedWith)
+    }
+
+    func testCommandsWhoseAnswersWereLostAreItsOwn() {
+        manager.noteUnanswered(StopTempRateRequest(), signedWith: 700)
+        manager.noteUnanswered(SetTempRateRequest(minutes: 30, percent: 150), signedWith: 700)
+        manager.noteUnanswered(BolusPermissionRequest(), signedWith: 705)
+        // Newest first, one record at a time, as the pump streams a read
+        for record in [bolusRequested(6, signedWith: 705), appBolusGrant(5, id: 9), appTemp(4, id: 8),
+                       requested(3, SetTempRateRequest.props.opCode, signedWith: 700),
+                       requested(2, StopTempRateRequest.props.opCode, signedWith: 700), tempEnded(1, id: 7, minutesLeft: 20)]
+        {
+            manager.storeHistoryLogs([record])
+        }
+
+        XCTAssertNil(manager.otherControllerDetectedAt)
+        XCTAssertEqual(manager.state.handoff.throughSequenceNum, 6)
+    }
+
+    func testAnUnansweredCommandDoesNotExcuseAnotherAppsOfTheSameKind() {
+        manager.noteUnanswered(SetTempRateRequest(minutes: 30, percent: 150), signedWith: 700)
+        manager.storeHistoryLogs([requested(1, SetTempRateRequest.props.opCode, signedWith: 700), appTemp(2, id: 8)])
+        XCTAssertNil(manager.otherControllerDetectedAt)
+
+        manager.storeHistoryLogs([requested(3, SetTempRateRequest.props.opCode, signedWith: 960), appTemp(4, id: 9)])
+        XCTAssertNotNil(manager.otherControllerDetectedAt)
+    }
+
+    func testAStopIsJudgedOnceTheRecordOfItsRequestIsRead() {
+        manager.noteUnanswered(StopTempRateRequest(), signedWith: 700)
+        manager.storeHistoryLogs([cycle(1, 0.1), tempEnded(2, id: 7, minutesLeft: 20)])
+        XCTAssertNil(manager.otherControllerDetectedAt)
+        XCTAssertEqual(manager.state.handoff.throughSequenceNum, 1)
+
+        manager.storeHistoryLogs([requested(3, StopTempRateRequest.props.opCode, signedWith: 960)])
+        XCTAssertNotNil(manager.otherControllerDetectedAt, "signed with a time value this controller did not use")
+    }
+
+    func testAnUnansweredCommandTravelsWithTheState() {
+        manager.noteUnanswered(SetTempRateRequest(minutes: 30, percent: 150), signedWith: 700)
+        manager.state.handoff = TandemHandoffState(rawValue: manager.state.handoff.shared.rawValue)!
+        manager.storeHistoryLogs([requested(1, SetTempRateRequest.props.opCode, signedWith: 700), appTemp(2, id: 8)])
+
+        XCTAssertNil(manager.otherControllerDetectedAt)
+    }
+
     func testTheExportCarriesTheKeyButNotThisControllersRelationship() {
         manager.state.handoff.controlReleased = true
         manager.state.handoff.ownDeliveryIds[TandemHandoffState.bolus(7)] = Date()

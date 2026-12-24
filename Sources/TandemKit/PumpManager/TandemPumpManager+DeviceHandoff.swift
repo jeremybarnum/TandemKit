@@ -20,6 +20,9 @@
 //  ids the pump gave it, and they travel with the state; an app's id in the history that neither controller was given
 //  is another controller's. A temp or bolus set on the pump's own screen is not an app's and is not counted.
 //
+//  A command whose answer was lost gave no id. The pump records each request with the time value the app signed it
+//  with, next to what the request did, so a controller remembers that value and knows its own command by it.
+//
 
 import Foundation
 import LoopKit
@@ -41,7 +44,8 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
     /// controller that lent the pump can reach it between them to take it back
     var linkPerCommand = false
     /// The temp-rate and bolus ids the pump gave this controller or the one it shared with ("t12", "b7"), the temp
-    /// rates either stopped ("x12"), and when
+    /// rates either stopped ("x12"), the commands either sent that went unanswered ("r164@1764775", the request's
+    /// opcode and the time value it was signed with), and when
     var ownDeliveryIds: [String: Date] = [:]
     /// The last history record counted, by sequence number
     var throughSequenceNum: UInt32?
@@ -156,6 +160,21 @@ public struct TandemHandoffState: RawRepresentable, Equatable {
     static func tempRate(_ id: Int) -> String { "t\(id)" }
     static func bolus(_ id: Int) -> String { "b\(id)" }
     static func stop(_ id: Int) -> String { "x\(id)" }
+    static func unanswered(_ requestOpCode: Int, _ signedWith: UInt32) -> String { "r\(requestOpCode)@\(signedWith)" }
+
+    var hasUnansweredCommand: Bool { ownDeliveryIds.keys.contains { $0.hasPrefix("r") } }
+
+    /// Whether `record` is the pump's record of a command either controller sent and got no answer to
+    func isOwnUnanswered(_ record: HistoryLog?, _ requestOpCode: UInt8) -> Bool {
+        let signedWith: UInt32
+        switch record {
+        case let request as ControlRequestHistoryLog where request.requestOpCode == Int(requestOpCode): signedWith = request.requestTimestamp
+        case let request as BolusPermissionRequestHistoryLog where requestOpCode == BolusPermissionRequest.props.opCode:
+            signedWith = request.requestTimestamp
+        default: return false
+        }
+        return ownDeliveryIds[Self.unanswered(Int(requestOpCode), signedWith)] != nil
+    }
 }
 
 extension TandemPumpManagerState {
@@ -374,6 +393,19 @@ extension TandemPumpManager: ExclusiveDeviceControl {
         }
     }
 
+    /// A command that starts or stops a delivery and got no answer: the pump may have carried it out.
+    func noteUnanswered<R>(_ request: R, signedWith: UInt32?) {
+        guard let signedWith else { return }
+        let opCode: UInt8
+        switch request {
+        case is SetTempRateRequest: opCode = SetTempRateRequest.props.opCode
+        case is StopTempRateRequest: opCode = StopTempRateRequest.props.opCode
+        case is BolusPermissionRequest: opCode = BolusPermissionRequest.props.opCode
+        default: return
+        }
+        state.handoff.remember(TandemHandoffState.unanswered(Int(opCode), signedWith), at: now)
+    }
+
     private func estimatedEnd(of bolus: CurrentBolusStatusResponse) -> Date? {
         let start: Date
         switch bolus.status {
@@ -407,6 +439,16 @@ extension TandemPumpManager: ExclusiveDeviceControl {
             guard record.sequenceNum == first + UInt32(fresh.count) else { break }
             fresh.append(record.parsed())
         }
+        let recorded = { (sequenceNum: UInt32) -> HistoryLog? in
+            (try? self.historyLogStore.logs(pumpSerial: serial, in: sequenceNum ... sequenceNum))?.first?.parsed()
+        }
+        // The pump records a stop or a bolus grant just before the request for it, so with a command unanswered the
+        // last record waits for the next, should it be one of those
+        if handoff.hasUnansweredCommand, let last = fresh.last, last is TempRateCompletedHistoryLog || last is BolusPermissionChangeHistoryLog,
+           recorded(last.sequenceNum &+ 1) == nil
+        {
+            fresh.removeLast()
+        }
         guard let last = fresh.last else { return }
 
         // Nothing is judged before the first count, nor from before this controller's take
@@ -426,18 +468,27 @@ extension TandemPumpManager: ExclusiveDeviceControl {
                 handoff.bolusMilliunits += TandemPumpCapabilities.milliunits(Double(completed.insulinDelivered))
             case let temp as SetTempRateResponseHistoryLog where judges(temp.sequenceNum):
                 let id = TandemHandoffState.tempRate(temp.tempRateId)
-                if temp.status == 0, temp.tempRateId > 0, handoff.ownDeliveryIds[id] == nil { foreign.append("temp \(temp.tempRateId)") }
+                if temp.status == 0, temp.tempRateId > 0, handoff.ownDeliveryIds[id] == nil,
+                   !handoff.isOwnUnanswered(recorded(temp.sequenceNum &- 1), SetTempRateRequest.props.opCode)
+                {
+                    foreign.append("temp \(temp.tempRateId)")
+                }
             case let completed as TempRateCompletedHistoryLog where judges(completed.sequenceNum):
                 let stopped = TandemHandoffState.stop(completed.tempRateId)
                 if completed.timeLeft > 0, completed.tempRateId > 0, handoff.ownDeliveryIds[stopped] == nil,
-                   !suspensions.contains(completed.sequenceNum + 1)
+                   !suspensions.contains(completed.sequenceNum + 1),
+                   !handoff.isOwnUnanswered(recorded(completed.sequenceNum &+ 1), StopTempRateRequest.props.opCode)
                 {
                     foreign.append("stop of temp \(completed.tempRateId)")
                 }
             case let grant as BolusPermissionChangeHistoryLog where judges(grant.sequenceNum):
                 // The grant record names its source: 1 an app over Bluetooth, 2 Control-IQ, 3 the pump's screen
                 let id = TandemHandoffState.bolus(grant.bolusId)
-                if grant.unknownU8At12 == 1, grant.bolusId > 0, handoff.ownDeliveryIds[id] == nil { foreign.append("bolus \(grant.bolusId)") }
+                if grant.unknownU8At12 == 1, grant.bolusId > 0, handoff.ownDeliveryIds[id] == nil,
+                   !handoff.isOwnUnanswered(recorded(grant.sequenceNum &+ 1), BolusPermissionRequest.props.opCode)
+                {
+                    foreign.append("bolus \(grant.bolusId)")
+                }
             default:
                 break
             }

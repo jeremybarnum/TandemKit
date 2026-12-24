@@ -1,8 +1,9 @@
 // EC-JPAKE requires SwiftECC/BigInt, which are only present in the SwiftPM build
 // graph on Apple platforms (they do not compile on Linux). The type is therefore
-// gated to those platforms; on Linux the JPAKE path is provided by the stub in
+// gated to those platforms; on Linux, and on the watch, which never pairs and whose
+// 32-bit models those packages do not build for, the JPAKE path is provided by the stub in
 // SwiftECCJpakeProvider.swift, which traps if invoked.
-#if canImport(SwiftECC) && canImport(BigInt)
+#if canImport(SwiftECC) && canImport(BigInt) && !os(watchOS)
 import BigInt
 import Foundation
 import SwiftECC

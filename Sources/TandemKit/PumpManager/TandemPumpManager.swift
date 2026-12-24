@@ -301,7 +301,7 @@ public class TandemPumpManager: PumpManager, Pluggable {
     var lastBasalProfileUpdateAttempt: Date?
     var isRecallAlertDue = false
 
-    #if canImport(UIKit)
+    #if os(iOS) // the phone only: the watch has no UIApplication
     @objc func appMovedToBackground() {
         if state.useSilentTones {
             logger.info("Starting silent tones")
@@ -351,7 +351,7 @@ public class TandemPumpManager: PumpManager, Pluggable {
             self?.storeHistoryLogs(response.historyLogs)
         }
 
-        #if canImport(UIKit)
+        #if os(iOS) // the phone only: the watch has no UIApplication
         let nc = NotificationCenter.default
         nc.addObserver(
             self,
@@ -383,6 +383,13 @@ public class TandemPumpManager: PumpManager, Pluggable {
 
     public var rawState: RawStateValue {
         state.rawValue
+    }
+
+    /// Takes on a pump another controller exported (`TandemPumpManager+DeviceHandoff.swift`). Here, not in that
+    /// extension: the class is not final, so the protocol's initializer must be a required one.
+    public required convenience init?(adopting configuration: SharedPluginConfiguration, localState: [String: Any]?) {
+        guard let state = TandemPumpManagerState.adopted(configuration, localState: localState) else { return nil }
+        self.init(state: state)
     }
 
     public var status: PumpManagerStatus {
@@ -735,7 +742,7 @@ public class TandemPumpManager: PumpManager, Pluggable {
             // Kicked off, not awaited: a backfill slice can take far longer than a sync cycle,
             // and the loop is waiting on `completion` for the status reads above, not on
             // history. Overlapping ticks are dropped by the coordinator.
-            guard self.isAwaitingHistory || self.awaitsHistoryBoluses else {
+            guard self.isAwaitingHistory || self.awaitsHistoryBoluses || self.awaitsHistoryTotal else {
                 self.historyBackfillCoordinator.runTick()
                 completion(self.state.lastReconciliation)
                 return
@@ -2310,7 +2317,8 @@ public class TandemPumpManager: PumpManager, Pluggable {
     /// the link is down, so what it did meanwhile reaches the host only through a sync.
     func didReconnect() {
         // The host's first poll syncs; a sync that reconnected is in flight, and this joins it.
-        guard canNotifyDelegate else {
+        // A controller holding a link per command reconnects for each; the host's own cycle syncs it
+        guard canNotifyDelegate, !holdsLinkPerCommand else {
             return
         }
         logger.info("Reconnected; syncing")
@@ -3092,6 +3100,7 @@ extension TandemPumpManager {
                 continue
             }
             state.bolusReportLedger.markFinalized(raw: event.raw, units: dose.deliveredUnits ?? dose.programmedUnits)
+            state.handoff.bolusBookedThrough = max(state.handoff.bolusBookedThrough ?? dose.endDate, dose.endDate)
         }
         let heldTemp = state.basalDose
         state.reportedBasal.record(events, replacePendingEvents: replacePendingEvents) { dose in

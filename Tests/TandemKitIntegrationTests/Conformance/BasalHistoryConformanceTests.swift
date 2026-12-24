@@ -89,6 +89,39 @@ final class BasalHistoryConformanceTests: ConformanceTestCase {
         ]
     }
 
+    // MARK: - The delivered total
+
+    /// Read at uneven moments of the cycle, the total grows by the rate times the time between the reads, though the
+    /// pump writes `DailyBasal` only every other cycle.
+    func testTheDeliveredTotalGrowsWithTimeAtAHighBasalRate() throws {
+        let rate = 3.0
+        let driver = try stageDriver(schedule: [RepeatingScheduleValue(startTime: 0, value: rate)])
+        try harness.client.setState(["basal_rate": rate])
+        let start = clock.now
+        // The count begins at the newest record of the first read, and is known from the next cycle on
+        try advance(to: start.addingTimeInterval(.minutes(2)))
+        _ = try sync()
+        try waitForBackfill(driver)
+        var first: (units: Double, at: Date)?
+        var last: (units: Double, at: Date)?
+        for minutes in [12.0, 17.5, 21, 29.5, 32, 37] {
+            try advance(to: start.addingTimeInterval(.minutes(minutes)))
+            _ = try sync()
+            try waitForBackfill(driver)
+            try IntegrationWait.until("a total dated by this read", timeout: 60) {
+                driver.manager.deliveredUnits.map { $0.at > last?.at ?? start } == true
+            }
+            let total = try XCTUnwrap(driver.manager.deliveredUnits)
+            if let last {
+                XCTAssertEqual(total.units - last.units, rate * total.at.timeIntervalSince(last.at) / 3600, accuracy: 0.02, "at \(minutes) min")
+            }
+            first = first ?? total
+            last = total
+        }
+        let (begin, end) = try (XCTUnwrap(first), XCTUnwrap(last))
+        XCTAssertEqual(end.units - begin.units, rate * end.at.timeIntervalSince(begin.at) / 3600, accuracy: 0.02)
+    }
+
     private func advance(to date: Date) throws {
         let seconds = date.timeIntervalSince(clock.now)
         try clock.advanceBoth(seconds: seconds, ticks: max(1, Int(seconds / 60)))
@@ -467,6 +500,34 @@ final class BasalHistoryConformanceTests: ConformanceTestCase {
         XCTAssertEqual(live.first?.dose.unitsPerHour ?? 0, 1.5, accuracy: 0.0001)
         XCTAssertEqual(trio.tempBasals.count, 2)
         XCTAssertNoThrow(try trio.basalSegments(clock: clock.now), "Trio's IOB runs")
+    }
+
+    /// A stop and a bolus permission whose answers were lost, read back in the pump's history: they are this
+    /// controller's own, by the time value they were signed with, and it goes on running the pump. Another app's
+    /// temp is still another app's.
+    func testH5_aCommandWhoseAnswerWasLostIsNotAnotherApps() throws {
+        let driver = try stageDriver()
+        try clock.advanceBoth(seconds: .minutes(1), ticks: 1)
+        XCTAssertNil(try enactTempBasal(unitsPerHour: 1.5, duration: .minutes(30)))
+        try clock.advanceBoth(seconds: .minutes(1), ticks: 1)
+        for (request, command) in [
+            ("StopTempRateRequest", { try self.enactTempBasal(unitsPerHour: 0, duration: 0, timeout: 90) }),
+            ("BolusPermissionRequest", { try self.enactBolus(units: 0.5, timeout: 90) })
+        ] as [(String, () throws -> PumpManagerError?)] {
+            try harness.client.armFault(FaketandemFaultSpec(.disconnect, message: request))
+            XCTAssertNotNil(try command(), "\(request) got no answer")
+            try clock.advanceBoth(seconds: .minutes(5), ticks: 5)
+            _ = try sync()
+            try waitForBackfill(driver)
+            XCTAssertNil(driver.manager.otherControllerDetectedAt, "\(request) was this controller's own")
+        }
+
+        driver.manager.state.handoff.ownDeliveryIds = [:]
+        XCTAssertNil(try enactTempBasal(unitsPerHour: 1.2, duration: .minutes(30)))
+        driver.manager.state.handoff.ownDeliveryIds = [:]
+        try clock.advanceBoth(seconds: .minutes(5), ticks: 5)
+        _ = try? sync()
+        XCTAssertNotNil(driver.manager.otherControllerDetectedAt, "a temp this controller has no record of")
     }
 
     // MARK: - H6

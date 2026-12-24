@@ -3,13 +3,13 @@
 
     extension Text {
         init(_ key: LocalizedStringKey, comment: StaticString = "") {
-            self.init(key, bundle: Bundle(for: TandemKitHUDProvider.self), comment: comment)
+            self.init(key, bundle: Bundle(for: TandemPumpManager.self), comment: comment)
         }
     }
 
     extension String {
         init(localized key: String.LocalizationValue, comment: StaticString = "") {
-            self.init(localized: key, bundle: Bundle(for: TandemKitHUDProvider.self), comment: comment)
+            self.init(localized: key, bundle: Bundle(for: TandemPumpManager.self), comment: comment)
         }
     }
 #else

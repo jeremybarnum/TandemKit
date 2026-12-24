@@ -896,7 +896,8 @@ extension TandemPeripheralManager {
                 bluetoothManager.recordJpakeSuccess()
                 pumpManager.state.pumpState.serverNonce = serverNonce
                 pumpManager.state.pumpState.derivedSecret = secret
-                pumpManager.state.pumpState.peripheralUuid = peripheral.identifier.uuidString
+                pumpManager.state.noteHandshake(handle: peripheral.identifier.uuidString,
+                                                advertisedName: bluetoothManager.advertisedName(of: peripheral))
             }
 
             guard let response = write(TimeSinceResetRequest()) else {

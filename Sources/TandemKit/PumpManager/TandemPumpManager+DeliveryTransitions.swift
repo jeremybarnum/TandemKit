@@ -418,7 +418,7 @@ extension TandemPumpManager {
         }
         notifyDelegateStateUpdated()
         // A pass reports its boluses after this; `reportHistoryDoses` releases once it has.
-        if !isAwaitingHistory, !awaitsHistoryBoluses {
+        if !isAwaitingHistory, !awaitsHistoryBoluses, !awaitsHistoryTotal {
             releaseHistoryWaiters()
         }
     }

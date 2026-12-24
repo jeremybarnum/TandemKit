@@ -184,6 +184,12 @@ final class DeviceHandoffTests: XCTestCase {
         XCTAssertEqual(countedUnits() ?? 0, 4.75, accuracy: 0.0001)
     }
 
+    /// The host rounds each temp down to whole `deliveryPulseUnits` and takes 0.2 U it can't explain for insulin
+    /// nobody recorded: eight hours of 5-minute temps must stay inside that, even if every one loses a whole unit
+    func testRoundingEachTempStaysInsideWhatTheHostAllows() {
+        XCTAssertLessThan(8 * 12 * manager.deliveryPulseUnits, 0.1)
+    }
+
     func testTheTotalSurvivesBeingSaved() {
         manager.storeHistoryLogs([cycle(1, 0.25), bolus(2, id: 7, 0.5)])
 

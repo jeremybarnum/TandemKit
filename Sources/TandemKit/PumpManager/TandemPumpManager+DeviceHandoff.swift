@@ -520,8 +520,9 @@ extension TandemPumpManager: PumpDeliveryOdometer {
         return (Double(milliunits) / 1000, at)
     }
 
-    /// The pump's history counts in thousandths; a hundredth is within its rounding
-    public var deliveryPulseUnits: Double { 0.01 }
+    /// The pump's history counts in thousandths. The host rounds each temp basal down to a whole number of these, and
+    /// the total counts a temp's rate by its time, so a coarser figure leaves a little insulin unexplained at every temp
+    public var deliveryPulseUnits: Double { 0.001 }
 
     /// A controller that has taken the pump in a hand-off: its host checks the delivered total at each batch, and
     /// the total is dated by the history pass, which runs after the sync's own batch. So its syncs complete only once
